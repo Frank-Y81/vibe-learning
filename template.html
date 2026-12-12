@@ -631,10 +631,13 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       else if (/url\(\s*['"]?(?!#)/i.test(v)) data.keepAttr = false;
     });
   }
+  // 成对的 ** 先换成 <strong>：中文里 ** 两边紧挨着汉字和括号时，marked 的定界符配对会错位
+  // （`**场景（Scene）**里` 会把中间一段弄成粗体，术语反而没粗）。行内 `代码` 里的 ** 不动。
+  const bold = (t) => t.split(/(`[^`\n]*`)/).map((s, i) => (i % 2 ? s : s.replace(/\*\*(?!\*)([^\n]*?[^\s*])\*\*/g, '<strong>$1</strong>'))).join('');
   function md(src) {
     const text = String(src == null ? '' : src);
     if (window.marked && window.DOMPurify) {
-      try { return DOMPurify.sanitize(marked.parse(text, { breaks: true, gfm: true })); } catch { /* 退回纯文本 */ }
+      try { return DOMPurify.sanitize(marked.parse(bold(text), { breaks: true, gfm: true })); } catch { /* 退回纯文本 */ }
     }
     return text.split(/\n{2,}/).map((p) => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
   }
