@@ -83,7 +83,12 @@ const retells = [
     blocks: [{ t: 'text', md: '讲对了一半。' }, { t: 'view', kind: 'draw', title: '你讲的模型', alt: '一个框', svg: tinySvg('你讲的') }, { t: 'view', kind: 'draw', title: '改过来的模型', alt: '一个框', svg: tinySvg('改过来的'), kept: '9999-01-05T00:00:01Z' }] },
   { id: 'zz-r2', at: '9999-01-06T00:00:00Z', q: '为什么要先说结论？', thread: 'zz-rt', blocks: [{ t: 'text', md: '复述页里的追问。' }] },
 ];
-const qas = col('qa').concat([fixture], notes, retells);
+// 不画图的回答：只有一段文字。定义、选型、命令这类问题不配图，用它确认没有 view 的白框也好好显示
+const textOnly = {
+  id: 'zz-txt', at: '9999-01-01T01:00:00Z', q: '（不画图的答案）',
+  blocks: [{ t: 'text', md: '一句话说清楚它是什么。再加一句为什么重要、什么时候会踩到。**加粗**和 `代码` 照样能显示。' }],
+};
+const qas = col('qa').concat([fixture, textOnly], notes, retells);
 const DATA = { qa: qas };
 const KINDS = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula'];
 
@@ -201,6 +206,16 @@ const runner = `<script>
   };
   const steps = [
     () => checkStream(),
+    () => {
+      // 不画图的回答：只一段文字，白框里不能空着，也不该冒出图；加粗照样得渲染出来
+      const qa = document.querySelector('#main .qa[data-qa="zz-txt"]');
+      if (!qa) { out.push({ where: '不画图的回答', kind: '没显示出来', detail: '' }); return; }
+      const a = qa.querySelector('.a');
+      if (a && a.querySelector('.view-fig, .dw')) out.push({ where: '不画图的回答', kind: '这个回答不该有图', detail: '' });
+      if (!a || !/一句话说清楚/.test(a.textContent || '')) out.push({ where: '不画图的回答', kind: '文字没渲染出来', detail: a ? text(a) : '没有白框' });
+      if (!qa.querySelector('.a strong')) out.push({ where: '不画图的回答', kind: '加粗没渲染出来', detail: '' });
+      if (a && a.getBoundingClientRect().height < 12) out.push({ where: '不画图的回答', kind: '白框里是空的', detail: '' });
+    },
     () => {
       // 一张图分几页亮出来：只有一张图；第一页只有底子，翻一页多一样，只在第 2 页的那圈到第 3 页藏起来；最后停在第 2 页，看重画后还在不在
       const st = layer();
