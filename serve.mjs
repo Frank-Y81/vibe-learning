@@ -73,7 +73,7 @@ async function open(slug) {
   if (!st) {
     fs.mkdirSync(ROOT, { recursive: true });
     const log = fs.openSync(LOG_FILE, 'a');
-    spawn(process.execPath, [SELF, 'run'], { detached: true, stdio: ['ignore', log, log] }).unref();
+    spawn(process.execPath, [SELF, 'run'], { detached: true, windowsHide: true, stdio: ['ignore', log, log] }).unref();
     for (let i = 0; i < 50 && !st; i++) {
       await sleep(100);
       st = await status();
@@ -84,7 +84,7 @@ async function open(slug) {
     }
   }
   const url = BASE + '/' + (slug ? slug + '/' : '');
-  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
+  openBrowser(url);
   console.log(`Vibe Learning：${url}`);
 }
 
@@ -465,6 +465,35 @@ async function ask(req, res, dir) {
 // tools：learn（回答问题：能读、能搜、能上网查，只能往 files/ 里写）、research（开题：能读、能上网查，不写）、none。
 // 读：默认只读得到这个项目的文件夹（工作目录）和 sources 里写的路径（--add-dir）；settings.json 里 readAnywhere 为 true 时整台电脑都能读
 // 返回 { done: Promise<{ text, model } 或 { error, message, text }>, kill }
+// Windows 上 claude 是 claude.cmd，Node 的 spawn 不经过 shell 找不到它。
+// 先找真正的 claude.exe（npm 包里带一个原生二进制），找不到再让 cmd 代跑。
+function claudeCommand() {
+  if (process.platform !== 'win32') return { cmd: 'claude', shell: false };
+  if (process.env.CLAUDE_CODE_BIN && fs.existsSync(process.env.CLAUDE_CODE_BIN)) return { cmd: process.env.CLAUDE_CODE_BIN, shell: false };
+  const inPkg = path.join('node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+  const dirs = [process.env.APPDATA && path.join(process.env.APPDATA, 'npm'), ...(process.env.PATH || '').split(path.delimiter)].filter(Boolean);
+  for (const d of dirs) {
+    for (const rel of [inPkg, 'claude.exe']) {
+      const f = path.join(d, rel);
+      if (fs.existsSync(f)) return { cmd: f, shell: false };
+    }
+  }
+  return { cmd: 'claude.cmd', shell: true };
+}
+
+// 停掉一次回答：Windows 上 SIGTERM 杀不掉 claude.cmd 拉起来的整棵树
+function killAgent(child) {
+  if (process.platform !== 'win32') return child.kill('SIGTERM');
+  if (!child.pid) return child.kill();
+  try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()); } catch { child.kill(); }
+}
+
+// 打开浏览器：Mac 用 open，Linux 用 xdg-open，Windows 用 start
+function openBrowser(url) {
+  if (process.platform === 'win32') return execFile(process.env.ComSpec || 'cmd.exe', ['/c', 'start', '', url], () => {});
+  execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], () => {});
+}
+
 const SYSTEM = '你在学习者自己电脑上的学习页面里当导师。回答格式、规则和材料都在用户消息里，严格照着做。';
 // 只有一档：Opus，思考力度 high。xhigh 一个回答常要一到四分钟；medium 和 low 快不了多少，还常把 JSON 写坏，页面就丢字丢图
 const CLAUDE_MODEL = 'opus';
@@ -511,12 +540,13 @@ function startAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {
   const t = CLAUDE_TOOLS[tools];
   const wide = t && settings().readAnywhere === true;
   const access = !t ? [] : ['--allowedTools', wide ? READ_ANYWHERE + ',' + t[1] : t[1], ...sourceDirs(cwd).flatMap((d) => ['--add-dir', d]), '--permission-mode', 'dontAsk'];
-  const child = spawn('claude', [
+  const { cmd: claudeCmd, shell: claudeShell } = claudeCommand();
+  const child = spawn(claudeCmd, [
     '-p', '--safe-mode', '--tools', t ? t[0] : '', ...access,
     '--strict-mcp-config', '--no-session-persistence',
     '--model', CLAUDE_MODEL, '--effort', CLAUDE_EFFORT, '--system-prompt', SYSTEM + (t && !wide ? NARROW : ''),
     '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
-  ], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  ], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], shell: claudeShell, windowsHide: true });
   let text = '';
   let stderr = '';
   let settle;
@@ -549,12 +579,12 @@ function startAgent({ prompt, cwd, tools, onDelta = () => {}, onStatus = () => {
     if (stderr.trim()) console.error(new Date().toISOString(), 'claude -p：', stderr.trim().slice(-800));
     finish(text ? { text, model: CLAUDE_MODEL } : { error: errorCode(stderr), message: stderr.trim().slice(-400), text });
   });
-  return { done, kill: () => { if (!over) { finish({ error: 'cancelled', text }); child.kill('SIGTERM'); } } };
+  return { done, kill: () => { if (!over) { finish({ error: 'cancelled', text }); killAgent(child); } } };
 }
 
 function toolStatus(name, input) {
   const i = input ?? {};
-  const base = (f) => String(f ?? '').split('/').filter(Boolean).pop() ?? '';
+  const base = (f) => String(f ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
   const cut = (v) => { const t = String(v ?? ''); return t.length > 40 ? t.slice(0, 40) + '…' : t; };
   if (name === 'Read') return '在读 ' + base(i.file_path);
   if (name === 'Grep') return '在搜「' + cut(i.pattern) + '」';
