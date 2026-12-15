@@ -85,9 +85,16 @@ const retells = [
 ];
 // 不画图的回答：只有一段文字。定义、选型、命令这类问题不配图，用它确认没有 view 的白框也好好显示
 const textOnly = {
-  id: 'zz-txt', at: '9999-01-01T01:00:00Z', q: '（不画图的答案）',
+  id: 'zz-txt', at: '9999-01-01T01:00:00Z', q: '（不画图的答案）', chapter: 1,
   blocks: [{ t: 'text', md: '一句话说清楚它是什么。再加一句为什么重要、什么时候会踩到。**加粗**和 `代码` 照样能显示。' }],
 };
+// 样例大纲（只在第二遍检查里塞进 topic）：三章；第 1 章已经写了小结，第 2 章只有问答，第 3 章还没开始
+const outlineFixture = [
+  { title: '第 1 章：一张图有哪几样东西', ask: '（大纲检查：第 1 章的问题）', covers: ['术语一', '术语二'],
+    summary: '## 知识\n- <strong>术语一</strong>：一句话说清。\n\n## 卡过的点\n- 没有卡住的地方', summaryAt: '9999-01-01T02:00:00Z', figure: { qa: 'zz-check', i: 1 } },
+  { title: '第 2 章：纯文字的回答', ask: '（大纲检查：第 2 章的问题）', covers: ['术语三'] },
+  { title: '第 3 章：还没开始的章', ask: '（大纲检查：第 3 章的问题）' },
+];
 const qas = col('qa').concat([fixture, textOnly], notes, retells);
 const DATA = { qa: qas };
 const KINDS = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula'];
@@ -685,6 +692,82 @@ const runner = `<script>
       checkStream('删除备注以后');
     },
   ];
+  // 有大纲的那一遍检查（第二遍）：一章一页、章页的页头/小结/按钮、目录顶层是三章、换页、小结能编辑
+  const outlineSteps = [
+    () => checkStream('大纲'),
+    () => {
+      const h = document.querySelector('#main .chap-head');
+      if (!h) { out.push({ where: '大纲', kind: '章页没有页头', detail: '' }); return; }
+      if (!/第 1 章/.test(h.textContent || '')) out.push({ where: '大纲', kind: '第 1 章的标题不对', detail: text(h) });
+      if (!/术语一/.test(h.textContent || '')) out.push({ where: '大纲', kind: 'covers 没显示出来', detail: '' });
+      if (!document.querySelector('#main .qa[data-qa="zz-check"]')) out.push({ where: '大纲', kind: '第 1 章里没有第 1 章的问答（zz-check）', detail: '' });
+    },
+    () => {
+      const s = document.querySelector('[data-sum="0"]');
+      if (!s) { out.push({ where: '小结', kind: '第 1 章的小结没显示', detail: '' }); return; }
+      if (!/知识/.test(s.textContent) || !/卡过的点/.test(s.textContent)) out.push({ where: '小结', kind: '小结的两节没渲染出来', detail: '' });
+      if (!s.querySelector('.md strong')) out.push({ where: '小结', kind: '小结里的加粗没渲染出来', detail: '' });
+      const fig = s.querySelector('.view-fig');
+      if (!fig) out.push({ where: '小结', kind: '小结引的那张图没显示', detail: '' });
+      else if (!fig.querySelector('.keep')) out.push({ where: '小结', kind: '小结的图上没有收进思维模型的书签', detail: '' });
+      if (s.scrollWidth > s.clientWidth + 2) out.push({ where: '小结', kind: '小结比回答区宽', detail: '' });
+    },
+    () => {
+      const toc = document.querySelector('#stream .toc');
+      if (!toc) { out.push({ where: '大纲目录', kind: '没有目录', detail: '' }); return; }
+      const rows = ['', 'ch1', 'ch2'].map((t) => toc.querySelector('.toc-i[data-go="' + t + '"]'));
+      if (rows.some((x) => !x)) out.push({ where: '大纲目录', kind: '目录顶层不是三章', detail: rows.map((x) => (x ? '有' : '无')).join('') });
+      if (rows[0] && !/1 · 第 1 章/.test(rows[0].textContent)) out.push({ where: '大纲目录', kind: '第 1 章在目录里的名字不对', detail: text(rows[0]) });
+      const note = toc.querySelector('.toc-i[data-go="zz-t1"]');
+      if (!note) out.push({ where: '大纲目录', kind: '目录里没有备注页', detail: '' });
+      else if (rows[0] && !rows[0].closest('li').contains(note)) out.push({ where: '大纲目录', kind: '备注没挂在那一章下面', detail: '' });
+    },
+    () => {
+      const b0 = document.querySelector('[data-chapdone="0"]');
+      if (!b0 || b0.textContent.trim() !== '更新小结') out.push({ where: '大纲', kind: '已经有小结的章，按钮该是「更新小结」', detail: b0 ? b0.textContent : '' });
+    },
+    () => {
+      const r = document.querySelector('#stream .toc-i[data-go="ch1"]');
+      if (!r) { out.push({ where: '大纲', kind: '目录里没有第 2 章的入口', detail: '' }); return; }
+      r.click();
+    },
+    () => {
+      const h = document.querySelector('#main .chap-head');
+      if (!h || !/第 2 章/.test(h.textContent || '')) { out.push({ where: '大纲', kind: '点第 2 章，页头没换成第 2 章', detail: h ? text(h) : '没有页头' }); return; }
+      if (!document.querySelector('#main .qa[data-qa="zz-txt"]')) out.push({ where: '大纲', kind: '第 2 章里没有第 2 章的问答（zz-txt）', detail: '' });
+      if (document.querySelector('#main .qa[data-qa="zz-check"]')) out.push({ where: '大纲', kind: '第 2 章里混进了第 1 章的问答', detail: '' });
+      const b = document.querySelector('[data-chapdone="1"]');
+      if (!b || b.textContent.trim() !== '这一章学完了') out.push({ where: '大纲', kind: '还没写小结的章，按钮该是「这一章学完了」', detail: b ? b.textContent : '' });
+    },
+    () => {
+      const r = document.querySelector('#stream .toc-i[data-go="ch2"]');
+      if (r) r.click(); else out.push({ where: '大纲', kind: '目录里没有第 3 章的入口', detail: '' });
+    },
+    () => {
+      const h = document.querySelector('#main .chap-head');
+      if (!h || !/第 3 章/.test(h.textContent || '')) out.push({ where: '大纲', kind: '点第 3 章，页头不对', detail: h ? text(h) : '' });
+      if (document.querySelector('#main .qa')) out.push({ where: '大纲', kind: '第 3 章还没开始，却已经有问答', detail: '' });
+      const r = document.querySelector('#stream .toc-i[data-go=""]');
+      if (r) r.click();
+    },
+    () => {
+      const e = document.querySelector('[data-sumedit="0"]');
+      if (!e) { out.push({ where: '小结', kind: '小结上没有「编辑」', detail: '' }); return; }
+      e.click();
+    },
+    () => {
+      const ta = document.getElementById('sum-edit');
+      if (!ta) { out.push({ where: '小结', kind: '点了「编辑」没出来文本框', detail: '' }); return; }
+      if (!/知识/.test(ta.value)) out.push({ where: '小结', kind: '文本框里没有原来的小结', detail: String(ta.value).slice(0, 40) });
+      const c = document.querySelector('[data-sumcancel="0"]');
+      if (c) c.click();
+    },
+    () => {
+      if (document.getElementById('sum-edit')) out.push({ where: '小结', kind: '点了「取消」，文本框还在', detail: '' });
+      if (!document.querySelector('[data-sum="0"]')) out.push({ where: '小结', kind: '取消后小结卡不见了', detail: '' });
+    },
+  ];
+  if (window.__VL_OUTLINE) { steps.length = 0; steps.push(...outlineSteps); }
   let i = 0;
   function next() {
     if (i === steps.length) {
@@ -703,14 +786,25 @@ const runner = `<script>
 </script>`;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-check-'));
+const buildPage = (html, extra) => html.replace('<div class="app"', extra + '\n<div class="app"').replace(/<\/html>\s*$/, runner + '\n</html>\n');
 const file = path.join(tmp, 'index.html');
-fs.writeFileSync(file, pageHtml.replace('<div class="app"', probe + '\n<div class="app"').replace(/<\/html>\s*$/, runner + '\n</html>\n'));
+fs.writeFileSync(file, buildPage(pageHtml, probe));
+// 第二遍：把样例大纲塞进 topic，只跑大纲相关的检查（分章、小结、目录三层、学完了的按钮）
+const topicObj = readJson(path.join(dir, 'topic.json')) || {};
+const topicWithOutline = { ...topicObj, outline: outlineFixture };
+const outlineHtml = pageHtml.replace(/(<script type="application\/json" id="topic-data">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(topicWithOutline).replace(/</g, '\\u003c') + b);
+const file2 = path.join(tmp, 'outline.html');
+fs.writeFileSync(file2, buildPage(outlineHtml, '<script>window.__VL_OUTLINE = 1;</script>\n' + probe));
 
 let total = 0;
-for (const [label, size] of [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']]) {
+const passes = [
+  { file, sizes: [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']] },
+  { file: file2, sizes: [['大纲·宽屏', '1500,900'], ['大纲·手机', '390,844']] },
+];
+for (const pass of passes) for (const [label, size] of pass.sizes) {
   let dom = '';
   try {
-    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--window-size=${size}`, '--virtual-time-budget=20000', '--dump-dom', 'file://' + file],
+    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--window-size=${size}`, '--virtual-time-budget=20000', '--dump-dom', 'file://' + pass.file],
       { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000 });
   } catch (e) {
     console.error(`${label}：Chrome 没跑完（${e.message.split('\n')[0]}）`);

@@ -166,6 +166,20 @@ async function handle(req, res) {
       return json(res, 200, rev(dir));
     case 'GET topic':
       return json(res, 200, { topic: readJson(path.join(dir, 'topic.json')) });
+    case 'PUT topic': {
+      // 页面只改大纲每一章的小结（和它引的那张图），其他字段一律不接
+      const body = await readBody(req, res);
+      if (body === undefined) return;
+      const topic = readJson(path.join(dir, 'topic.json'));
+      const i = Number(body?.chapter);
+      const ch = topic && Array.isArray(topic.outline) && Number.isInteger(i) ? topic.outline[i] : null;
+      if (!ch) return json(res, 400, { error: 'chapter' });
+      if (typeof body.summary === 'string') { const t = body.summary.slice(0, 4000); if (t.trim()) { ch.summary = t; ch.summaryAt = new Date().toISOString(); } else { delete ch.summary; delete ch.summaryAt; } }
+      if (body.figure === null) delete ch.figure;
+      else if (body.figure && typeof body.figure === 'object' && typeof body.figure.qa === 'string' && Number.isInteger(body.figure.i)) ch.figure = { qa: body.figure.qa, i: body.figure.i };
+      writeJson(path.join(dir, 'topic.json'), topic);
+      return json(res, 200, { ok: true, outline: topic.outline });
+    }
     case 'GET doc': {
       const f = docFile(data, p.get('path'));
       return f ? json(res, 200, { data: readJson(f) }) : json(res, 400, { error: 'path' });
@@ -294,6 +308,16 @@ async function prepareTopic(dir, q) {
     topic.scope = s(out.scope, 300) || topic.scope;
     topic.brief = s(out.brief, 12000) || topic.brief;
     if (Array.isArray(out.starters)) topic.starters = out.starters.map((x) => s(x, 200)).filter(Boolean).slice(0, 4);
+    if (Array.isArray(out.outline)) {
+      topic.outline = out.outline
+        .map((x) => ({
+          title: s(x?.title, 40),
+          ask: s(x?.ask, 200),
+          covers: (Array.isArray(x?.covers) ? x.covers : []).map((y) => s(y, 30)).filter(Boolean).slice(0, 8),
+        }))
+        .filter((x) => x.title && x.ask).slice(0, 6);
+      if (!topic.outline.length) delete topic.outline;
+    }
     if (Array.isArray(out.sources)) {
       topic.sources = out.sources
         .map((x) => ({ ...(s(x?.url, 500) ? { url: s(x.url, 500) } : {}), ...(s(x?.path, 500) ? { path: s(x.path, 500) } : {}), note: s(x?.note, 300) }))

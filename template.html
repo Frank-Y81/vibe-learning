@@ -537,6 +537,27 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 .modal-body { padding: 16px 20px 24px; overflow: auto; }
 .modal-body pre.raw { white-space: pre-wrap; font: 13px/1.6 var(--f-mono); margin: 0; }
 .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 70; max-width: calc(100% - 32px); }
+/* 大纲：一章一个标题，下面是这一章的问答、小结和「这一章学完了」 */
+.chap { border-top: 1px solid var(--rule); margin-top: 22px; padding-top: 18px; }
+.chap:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.chap-t { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; font: 700 19px/1.4 var(--f-display); color: var(--ink); }
+.chap-t b { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 700 13px/24px var(--f-body); text-align: center; }
+.chap-cov { margin: 0 0 12px 34px; font-size: 12.5px; color: var(--ink-3); }
+.chap-cov span { margin-right: 8px; }
+.chap-foot { margin: 18px 0 0; }
+.chap-btn { border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+.chap-btn:hover { border-color: var(--accent); color: var(--accent); }
+.chap-btn[disabled] { opacity: .55; cursor: default; }
+.sumcard { border: 1px solid var(--rule); background: var(--paper); border-radius: 12px; padding: 14px 16px; margin: 14px 0 0; }
+.sum-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; color: var(--ink-2); }
+.sum-h .btn { padding: 3px 10px; font-size: 12.5px; }
+.sum-edit { width: 100%; min-height: 140px; font: 14px/1.6 var(--f-body); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 10px; box-sizing: border-box; }
+.sum-fig { margin-top: 12px; }
+.toc-i.toc-chap { font-weight: 650; color: var(--ink); }
+.toc-i.toc-q { font-size: 12.5px; }
+.notice { position: fixed; top: 14px; right: 16px; display: flex; align-items: center; gap: 8px; background: var(--ink); color: var(--paper); padding: 7px 12px; border-radius: 9px; font-size: 13px; z-index: 80; }
+.notice .spin { width: 12px; height: 12px; border: 2px solid color-mix(in srgb, var(--paper) 40%, transparent); border-top-color: var(--paper); border-radius: 50%; animation: vlspin .8s linear infinite; }
+@keyframes vlspin { to { transform: rotate(360deg); } }
 
 @media (max-width: 720px) {
   .grid { padding-left: 14px; padding-right: 14px; }
@@ -579,6 +600,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 <div class="cpop" id="cpop" role="menu" aria-label="给这一页标颜色" hidden></div>
 <div class="modal" id="modal" hidden><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><b id="modal-title"></b><button type="button" class="btn sm" id="modal-close">关闭</button></div><div class="modal-body" id="modal-body"></div></div></div>
 <div class="toast" id="toast" role="status" hidden></div>
+<div class="notice" id="notice" role="status" hidden><span class="spin"></span><span id="notice-t"></span></div>
 <div class="vid" id="vid" hidden><div class="vid-head" id="vid-head"><b id="vid-title">视频</b><button type="button" class="btn sm" id="vid-size">放大</button><button type="button" class="btn sm" id="vid-close">关闭</button></div><video id="vid-el" controls preload="none" playsinline></video></div>
 
 <script src="/_vendor/marked.min.js"></script>
@@ -654,6 +676,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     inputs: {}, // 各张备注卡片里打了一半的字
     open: new Set(), // 课程里点开的折叠块（老师原话、自测题的答案）：重画后还开着
     stepAt: {}, // 一步步的图现在在第几步：重画后还在那一步
+    finishing: null, // 正在写哪一章的小结（idx）
+    sumEdit: null, // 哪一章的小结正在改
+    scrollTo: null, // 换完页之后要滚到哪个元素
   };
 
   // ---------- 图：每种一个画法 ----------
@@ -922,13 +947,29 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // 它从哪个问答的回答里、选中的哪一段长出来（start、end 是那段在回答文字里的位置）
   const plain = (t) => String(t).replace(/\s+/g, ' ').trim();
   const short = (s, n) => { const t = plain(s); return t.length > n ? t.slice(0, n) + '…' : t; };
-  const pageOf = (qa) => qa.thread || '';
+  // 一页是什么：备注是 thread；有大纲的项目里，一章就是一页——第 1 章是开头那一页（''），第 i 章叫 'ch'+i
+  function pageOf(qa) { return qa.thread || (OUTLINE().length ? chapterPage(chOf(qa)) : ''); }
   // 课程项目：topic.json 里有 course，开头那一页先放这一集的笔记（问答里带 lesson 的那些），分预习、复习两段（以前做的还有「学」）
   const COURSE = () => (TOPIC.course && typeof TOPIC.course === 'object' ? TOPIC.course : null);
   const isLesson = (qa) => !!(qa && qa.lesson && typeof qa.lesson === 'object');
   const PARTS = { pre: ['预习', '看视频前'], learn: ['学', '看完视频以后'], review: ['复习', '看完以后'] };
   const fmtTime = (sec) => { const n = Math.max(0, Math.floor(sec)); const h = Math.floor(n / 3600); const m = Math.floor((n % 3600) / 60); const x = n % 60; return h + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
   const pageQAs = (t) => S.qas.filter((q) => pageOf(q) === t);
+  // 大纲：一章是一个最小概念。没有大纲的项目不分章，一切照旧；课程项目也不分章
+  const OUTLINE = () => (COURSE() ? [] : arr(TOPIC.outline).filter((c) => c && str(c.title)));
+  const chOf = (qa) => { const o = OUTLINE(); const n = Number(qa && qa.chapter); return o.length && Number.isInteger(n) && n >= 0 && n < o.length ? n : 0; };
+  const CHP = /^ch(\d+)$/;
+  const chapterPage = (i) => (i ? 'ch' + i : '');
+  // 这一页是哪一章：'' → 0，'ch1' → 1；备注页、复述页不直接对应哪一章（null）
+  const pageChapter = (t) => { if (!t) return 0; const m = CHP.exec(t); return m ? +m[1] : null; };
+  // 在这一页上问，算哪一章：章页就是那一章；备注、复述页跟它出自的那一条走
+  function chapterForAsk(t, draft) {
+    if (!OUTLINE().length) return 0;
+    const ci = pageChapter(t);
+    if (ci != null) return ci;
+    const src = draft && draft.anchor ? qaById(draft.anchor.qa) : draft && draft.retell ? qaById(draft.retell.qa) : (pageQAs(t)[0] || null);
+    return src ? chOf(src) : 0;
+  }
   const qaById = (id) => S.qas.find((q) => q.id === id) || null;
   // 回答的字：文字块，加上一步步的图每页的说明（讲的东西多半在那里）
   const answerText = (qa) => arr(qa.blocks).map((b) => (b.t === 'text' ? b.md : b.t === 'view' && b.kind === 'steps' ? arr(b.steps).map((x) => x && (x.md || x.say)).filter(str).join(' ') : '')).filter(str).join(' ');
@@ -967,6 +1008,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const retellsOf = (qaId) => retellPages().filter((t) => { const r = retellOf(t); return r && r.qa === qaId && pageQAs(t).length; });
   // 一页叫什么：开头那一页是项目名；备注页是选中的那段；复述页是复述的那个问题
   function pageLabel(t) {
+    const o = OUTLINE();
+    if (o.length) { const ci = pageChapter(t); if (ci != null && ci < o.length) return (ci + 1) + ' · ' + o[ci].title; }
     if (!t) return TOPIC.title;
     if (t === RT) return '复述';
     const r = retellOf(t);
@@ -1050,8 +1093,21 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (v != null) out.push('视频现在停在 ' + fmtTime(v) + '。');
     return out.join('\n\n');
   }
-  function buildPrompt(question, t, card, near) {
-    // 课程里预先放好的笔记不算「最近的问答」，它们在上面单独给
+  // 有大纲时，材料里给 AI 的两段：这次要过的几节（含他现在在哪节）、前面几章学完的小结
+  function outlineBrief(cur) {
+    const o = OUTLINE();
+    if (!o.length) return '';
+    return '【这次要过的几节】\n' + o.map((c, i) => (i + 1) + '. ' + c.title + (arr(c.covers).length ? '（要弄懂：' + c.covers.join('、') + '）' : '')).join('\n') +
+      '\n他现在学的是第 ' + (cur + 1) + ' 节。大纲是规划不是限制：他问到哪儿就答哪儿。';
+  }
+  function summariesBrief(cur) {
+    const o = OUTLINE();
+    return o.slice(0, cur).filter((c) => str(c.summary)).map((c, k) => '第 ' + (k + 1) + ' 节 ' + c.title + '：\n' + c.summary).join('\n\n');
+  }
+  function buildPrompt(question, t, card, near, chapter) {
+    const o = OUTLINE();
+    const cur = chapter != null ? chapter : (o.length ? chapterForAsk(t, null) : 0);
+    // 课程里预先放好的笔记不算「最近的问答」，它们在上面单独给；有大纲的时候只取当前这一章的问答
     const recent = pageQAs(t).filter((q) => !isLesson(q)).slice(-5).map(qaGist).join('\n\n') || '（这一页还没有问答）';
     const sources = arr(TOPIC.sources).map((s) => '- ' + (s.path || s.url) + (s.note ? '：' + s.note : '')).join('\n') || '（没有指定）';
     const chain = chainTo(t);
@@ -1064,6 +1120,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       '主题：' + TOPIC.title + (TOPIC.scope ? '。他想弄懂：' + TOPIC.scope : ''),
       '资料在哪（只有 files/ 可以写）：\n' + sources,
       TOPIC.brief ? '【底稿：整理好的背景】\n' + TOPIC.brief : '',
+      outlineBrief(cur),
+      summariesBrief(cur) ? '【前面几章学完的小结】\n' + summariesBrief(cur) : '',
       '【回答格式】\n' + SPEC,
       courseBrief(t, near),
       retell ? retellBrief(t) : '',
@@ -1090,7 +1148,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     question = String(question || '').trim();
     if (!question || !ready()) return;
     const draft = S.draft && S.draft.t === t ? S.draft : null;
-    const p = { q: question, t, anchor: draft ? draft.anchor : null, retell: draft && !pageQAs(t).length ? draft.retell || null : null, card: !!opt.card, near: !t && !opt.card ? nearLesson() : null, text: '', status: '', started: Date.now(), ctl: new AbortController() };
+    const p = { q: question, t, chapter: opt.chapter != null ? opt.chapter : chapterForAsk(t, draft), anchor: draft ? draft.anchor : null, retell: draft && !pageQAs(t).length ? draft.retell || null : null, card: !!opt.card, near: !t && !opt.card ? nearLesson() : null, text: '', status: '', started: Date.now(), ctl: new AbortController() };
     S.pending = p;
     if (p.card) { delete S.inputs[t]; S.active = t; } else { $('ask-input').value = ''; autosize(); }
     renderStream(!p.card && !p.near);
@@ -1099,7 +1157,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     renderComposer();
     const tick = setInterval(renderPendingStatus, 1000);
     try {
-      const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }], {
+      const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near, p.chapter) }], {
         signal: p.ctl.signal,
         onText: ({ text }) => {
           p.text = text;
@@ -1133,7 +1191,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   async function settle(p, blocks, interrupted) {
     S.pending = null;
-    const qa = { id: newId(), at: now(), q: p.q, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
+    const qa = { id: newId(), at: now(), q: p.q, thread: p.t && !CHP.test(p.t) ? p.t : undefined, chapter: OUTLINE().length ? chOf(p) : undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
     for (const k of Object.keys(S.stepAt)) if (k.startsWith('pending:')) { S.stepAt[qa.id + ':' + k.slice(8)] = S.stepAt[k]; delete S.stepAt[k]; }
     S.qas.push(qa);
     if (S.draft && S.draft.t === p.t) S.draft = null;
@@ -1148,6 +1206,90 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     try { await put(); return true; } catch {
       try { await sleep(500); await put(); return true; } catch { toast('没能保存，稍后再试。'); return false; }
     }
+  }
+
+  // ---------- 每一章的小结：确认学完时写，写完直接进下一章 ----------
+  function notice(msg) {
+    const el = $('notice');
+    if (!msg) { el.hidden = true; return; }
+    $('notice-t').textContent = msg;
+    el.hidden = false;
+  }
+  // 这一章能收的图：本章根级问答里的 draw（有 svg）。返回 { qa, i, title, alt }
+  function chapterFigs(i) {
+    const figs = [];
+    for (const q of S.qas.filter((q) => !q.thread && !isLesson(q) && chOf(q) === i)) {
+      arr(q.blocks).forEach((b, k) => { if (b && b.t === 'view' && b.kind === 'draw' && str(b.svg)) figs.push({ qa: q.id, i: k, title: str(b.title) || '', alt: str(b.alt) || '' }); });
+    }
+    return figs;
+  }
+  function buildSummaryPrompt(i) {
+    const c = OUTLINE()[i];
+    const qs = S.qas.filter((q) => !q.thread && !isLesson(q) && chOf(q) === i);
+    const figs = chapterFigs(i);
+    const talk = qs.map((q) => '问：' + q.q + '\n答：' + answerText(q).slice(0, 400)).join('\n\n') || '（这一章他还没问过什么）';
+    return [
+      '你是学习者的导师。这一章他学完了，写一份小结给他看，也留给下一章的导师。',
+      '【第 ' + (i + 1) + ' 节：' + c.title + '】' + (arr(c.covers).length ? '要弄懂的词：' + arr(c.covers).join('、') : ''),
+      '【这一章的问答】\n' + talk,
+      figs.length ? '【这一章的图，记下最该记住的那张的序号】\n' + figs.map((f, k) => (k + 1) + '. 「' + f.title + '」' + (f.alt ? '：' + f.alt : '')).join('\n') : '【这一章没有可用的图】',
+      '【写成什么】只输出一行 JSON 对象，不要代码块，不要别的文字：{"md":"## 知识\\n- …\\n\\n## 卡过的点\\n- …","figure":<最该记住的那张图的序号，没有合适的就写 0>}',
+      '## 知识：3 到 6 条，每条一句，真术语（写成 <strong>术语（Term）</strong>）+ 一句大白话，写他这一章真学会的。',
+      '## 卡过的点：0 到 4 条，每条写「他以为……，其实是……」；没有就写一条「没有卡住的地方」。',
+      '两节加起来 200 到 400 字。不写复述。',
+    ].join('\n\n');
+  }
+  async function saveSummary(i, text, figure) {
+    const b = { chapter: i };
+    if (typeof text === 'string') b.summary = text;
+    if (figure !== undefined) b.figure = figure;
+    const j = await S.topic(b);
+    if (j && Array.isArray(j.outline)) TOPIC.outline = j.outline;
+  }
+  async function finishChapter(i) {
+    const o = OUTLINE(); const c = o[i];
+    if (!c || S.finishing != null) return;
+    if (!S.topic) { toast('连不上本机服务，写不了小结。'); return; }
+    if (S.pending) { toast('上一问还在回答，等它答完。'); return; }
+    S.finishing = i;
+    renderStream();
+    notice('正在写小结…');
+    try {
+      const r = await S.sample([{ role: 'user', content: buildSummaryPrompt(i) }], {});
+      const obj = parseObjects(r.text).find((x) => x && typeof x.md === 'string' && x.md.trim());
+      if (!obj) throw new Error('no summary');
+      const figs = chapterFigs(i);
+      const k = Number(obj.figure);
+      const pick = Number.isInteger(k) && k >= 1 && k <= figs.length ? figs[k - 1] : null;
+      const text = obj.md.trim().slice(0, 3800);
+      await saveSummary(i, text, pick ? { qa: pick.qa, i: pick.i } : null);
+      S.finishing = null;
+      S.sumEdit = null;
+      renderStream();
+      notice('');
+      toast('小结写好了');
+      if (i + 1 < o.length) {
+        const nt = chapterPage(i + 1);
+        navigate(nt);
+        ask(o[i + 1].ask, { chapter: i + 1, t: nt });
+      } else toast('这一章学完了');
+    } catch {
+      S.finishing = null;
+      renderStream();
+      notice('');
+      toast('小结没写出来，再试一次');
+    }
+  }
+  async function saveSumEdit(i) {
+    const el = $('sum-edit');
+    if (!el) return;
+    const text = el.value.trim();
+    try { await saveSummary(i, text); S.sumEdit = null; renderStream(); toast('小结已保存'); }
+    catch { toast('没能保存，稍后再试。'); }
+  }
+  function scrollToQa(id) {
+    const el = document.getElementById('qa-' + id);
+    if (el) el.scrollIntoView({ block: 'center' });
   }
 
   // ---------- 画一页：左边问答，右边备注 ----------
@@ -1187,6 +1329,13 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function streamHTML(t, qs) {
     const p = S.pending && S.pending.t === t ? S.pending : null;
     const pend = () => '<article class="qa' + (p.near ? ' asked' : '') + '"><div class="q">' + esc(p.q) + '</div><div class="a" id="pending">' + pendingInner() + '</div></article>';
+    // 有大纲的项目：一章就是一页。这一页里是这一章的问答、正在回答的、小结和「这一章学完了」
+    const o = OUTLINE();
+    const ci = o.length ? pageChapter(t) : null;
+    if (ci != null && ci < o.length) {
+      return qs.map(qaHTML).join('') + (p ? pend() : '') + summaryHTML(o[ci], ci) +
+        '<div class="chap-foot"><button type="button" class="chap-btn" data-chapdone="' + ci + '"' + (S.finishing === ci ? ' disabled' : '') + '>' + (str(o[ci].summary) ? '更新小结' : '这一章学完了') + '</button></div>';
+    }
     const lessons = !t && COURSE() ? qs.filter(isLesson) : [];
     if (!lessons.length) return qs.map(qaHTML).join('') + (p ? pend() : '');
     const ids = new Set(lessons.map((q) => q.id));
@@ -1209,7 +1358,39 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     return '<header class="lesson-head">' + (where ? '<p class="lh-course">' + esc(where) + '</p>' : '') + '<h1>' + esc(TOPIC.title) + '</h1>' +
       (meta.length ? '<p class="lh-meta">' + meta.map((x) => '<span>' + esc(x) + '</span>').join('') + '</p>' : '') + '</header>';
   }
+  // 有大纲的项目：一章一页，页头是这一章的标题和要弄懂的词
+  function chapterHeadHTML(ci) {
+    const c = OUTLINE()[ci];
+    return '<header class="chap-head"><h1 class="chap-t"><b>' + (ci + 1) + '</b><span>' + esc(c.title) + '</span></h1>' +
+      (arr(c.covers).length ? '<p class="chap-cov">要弄懂：' + arr(c.covers).map((x) => '<span>' + esc(x) + '</span>').join('') + '</p>' : '') +
+      (arr(c.covers).length ? '' : '') + '</header>';
+  }
+  // 每章的小结：两节 Markdown（知识、卡过的点），能就地改；下面能挂本章的一张图，点书签就收进思维模型
+  function summaryHTML(c, i) {
+    if (S.sumEdit === i) {
+      return '<div class="sumcard" data-sum="' + i + '"><div class="sum-h"><b>第 ' + (i + 1) + ' 章小结 · 编辑</b><span>' +
+        '<button type="button" class="btn sm" data-sumsave="' + i + '">保存</button> ' +
+        '<button type="button" class="btn sm" data-sumcancel="' + i + '">取消</button></span></div>' +
+        '<textarea class="sum-edit" id="sum-edit">' + esc(c.summary || '') + '</textarea></div>';
+    }
+    if (!str(c.summary)) return '';
+    return '<div class="sumcard" data-sum="' + i + '"><div class="sum-h"><b>第 ' + (i + 1) + ' 章小结</b>' +
+      '<button type="button" class="btn sm" data-sumedit="' + i + '">编辑</button></div>' +
+      '<div class="md">' + md(c.summary) + '</div>' + sumFigureHTML(c, i) + '</div>';
+  }
+  function sumFigureHTML(c, i) {
+    const f = c.figure; if (!f || typeof f !== 'object') return '';
+    const qa = qaById(f.qa); const b = qa && arr(qa.blocks)[f.i];
+    if (!b || b.t !== 'view' || b.kind !== 'draw' || !str(b.svg)) return '';
+    let h = blockHTML(b, 'sum:' + i);
+    if (!h) return '';
+    const on = !!b.kept;
+    const tip = on ? '已收进思维模型' : '收进思维模型';
+    h = h.replace(/^<figure class="view-fig/, '<figure class="view-fig keepable"').replace(/<\/figure>$/, '<button type="button" class="ico keep' + (on ? ' on' : '') + '" data-keep="' + esc(f.qa) + '" data-i="' + f.i + '" aria-label="' + tip + '" data-tip="' + tip + '">' + iconKeep(on) + '</button></figure>');
+    return '<div class="sum-fig">' + h + '</div>';
+  }
   // 左边的目录：只列页，一页一行，写这一页从哪段选出来；同一页里的追问不列。
+  // 和大纲一起的时候：章 → 章里的问题（点了滚过去）→ 备注；复述另成一组
   // 备注页挂在它出自的那一页下面，往右缩一格。这一页标出来，通往这一页的那几级字色加深。
   // 复述页另成一组，挂在「复述」下面
   function tocHTML() {
@@ -1224,6 +1405,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 开头那一页、「复述」当标题，它们下面的页不缩进，省出横向的地方
     const flat = (h) => h.replace(/^<li>([\s\S]*?)<ul>([\s\S]*)<\/ul><\/li>$/, '<li>$1</li>$2');
     const group = retellPages().length ? flat(item(RT)).replace(/^<li>/, '<li class="toc-group">') : '';
+    const o = OUTLINE();
+    // 有大纲的项目：顶层是大纲的每一章（一章一页）；没大纲：顶层就是开头那一页
+    if (o.length) return '<p class="toc-title">目录</p><ul>' + o.map((c, i) => item(chapterPage(i))).join('') + group + '</ul>';
     return '<p class="toc-title">目录</p><ul>' + flat(item('')) + group + '</ul>';
   }
   // 窄屏：问答最上面的「这一页是怎么来的」：开头那一页，然后每一级是在哪一段选中问出来的。点哪一级回哪一页
@@ -1258,6 +1442,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   // 备注页最上面：从哪一段长出来的。复述页最上面：复述的是哪个问题的回答，点「看原回答」回到那个白框
   function headHTML(t) {
+    const o = OUTLINE();
+    if (o.length) { const ci = pageChapter(t); if (ci != null && ci < o.length) return chapterHeadHTML(ci); }
     const r = retellOf(t);
     if (r) {
       const src = qaById(r.qa);
@@ -1313,7 +1499,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const atBottom = box.scrollHeight - top - box.clientHeight < 80;
     const focused = document.activeElement && document.activeElement.classList.contains('card-input') ? document.activeElement.dataset.t : null;
     const qs = pageQAs(t);
-    let main = t === RT ? retellsHTML() : (t ? headHTML(t) : '') + streamHTML(t, qs);
+    let main = t === RT ? retellsHTML() : (t || OUTLINE().length ? headHTML(t) : '') + streamHTML(t, qs);
     if (!main) main = emptyHTML();
     const notes = qs.flatMap((q) => notesOn(q.id));
     const trail = t ? trailHTML() : '';
@@ -1345,6 +1531,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     box.scrollTop = scroll || atBottom ? box.scrollHeight : top;
     renderCrumbs();
     markPart();
+    if (S.scrollTo) {
+      const st = S.scrollTo;
+      S.scrollTo = null;
+      const el = document.getElementById(st.sel);
+      if (el) el.scrollIntoView({ block: st.center ? 'center' : 'start' });
+    }
   }
   function renderPending() {
     const el = $('pending');
@@ -1619,7 +1811,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       const an = anchorOf(t);
       width = Math.max(width, x + BW);
       html += '<div class="mblock' + (t ? '' : ' mb-root') + (t === S.page ? ' cur' : '') + '" data-t="' + esc(t) + '"' + tagAttr(t) + ' style="left:' + x + 'px;top:' + top + 'px;width:' + BW + 'px">' +
-        '<button type="button" class="mb-h" data-go="' + esc(t) + '" title="' + esc(t ? (an ? an.text : '') : TOPIC.title) + '" style="height:' + HH + 'px"><span>' + esc(t ? '「' + plain(an ? an.text : '') + '」' : TOPIC.title) + '</span></button>' +
+        '<button type="button" class="mb-h" data-go="' + esc(t) + '" title="' + esc(t ? (an ? an.text : pageLabel(t)) : pageLabel(t)) + '" style="height:' + HH + 'px"><span>' + esc(t && an ? '「' + plain(an.text) + '」' : pageLabel(t)) + '</span></button>' +
         qs.map((q) => '<button type="button" class="mb-q" data-go="' + esc(t) + '" data-qa="' + esc(q.id) + '" title="' + esc(q.q) + '" style="height:' + RH + 'px"><span>' + esc(q.q) + '</span></button>').join('') + '</div>';
       if (t && headOf(t)) html += cpickHTML(t, 'mcpick').replace('<button ', '<button style="left:' + (x + BW - 26) + 'px;top:' + (top + (HH - 18) / 2) + 'px" ');
       let cursor = top;
@@ -1656,7 +1848,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       });
       return Math.max(top + HH + qs.length * RH, cursor - GY);
     };
-    const height = block('', 0, 0);
+    // 有大纲的项目：一章一页，一块一列从上往下排；没大纲就是开头那一页一块
+    const tops = OUTLINE().length ? OUTLINE().map((c, i) => chapterPage(i)) : [''];
+    let height = 0;
+    for (const tt of tops) { height = block(tt, 0, height + (height ? GY * 3 : 0)); }
     $('map-scroll').innerHTML = S.qas.length
       ? '<div class="mm" style="width:' + width + 'px;height:' + height + 'px"><svg width="' + width + '" height="' + height + '" aria-hidden="true">' + paths + '</svg>' + html + '</div>'
       : '<p class="hint">还没有问题。</p>';
@@ -2123,6 +2318,15 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (go) { closeMap(); navigate(go.dataset.go, { qa: go.dataset.qa, mark: go.dataset.mark != null ? +go.dataset.mark : null, in: go.dataset.in }); return; }
     const s = x.closest('[data-starter]');
     if (s) { ask(arr(TOPIC.starters)[+s.dataset.starter]); return; }
+    // 大纲：章页底下的小结能编辑、「这一章学完了」能点
+    const chDone = x.closest('[data-chapdone]');
+    if (chDone) { finishChapter(+chDone.dataset.chapdone); return; }
+    const chEdit = x.closest('[data-sumedit]');
+    if (chEdit) { S.sumEdit = +chEdit.dataset.sumedit; renderStream(); return; }
+    const chCancel = x.closest('[data-sumcancel]');
+    if (chCancel) { S.sumEdit = null; renderStream(); return; }
+    const chSave = x.closest('[data-sumsave]');
+    if (chSave) { saveSumEdit(+chSave.dataset.sumsave); return; }
     const f = x.closest('[data-file]');
     if (f) { openFile(f.dataset.file); return; }
     const back = x.closest('[data-back]');
@@ -2194,6 +2398,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     S.sample = svc ? svc.sample : null;
     S.db = svc ? svc.db : null;
     S.files = svc ? svc.files : null;
+    S.topic = svc ? svc.topic : null;
     if (svc) {
       let first = true;
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
@@ -2259,6 +2464,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       collection: (col) => ({ orderBy: (order) => ({ onSnapshot: (cb) => { const s = { key: col, order, cb, sig: null, seq: 0 }; subs.add(s); fire(s); } }) }),
     };
     const files = { read: (name) => call('api/file?name=' + q(name)) };
+    // 只改大纲每一章的小结（和它引的那张图）——服务端只收这两个字段
+    const topic = (data) => call('api/topic', body('PUT', data)).then((x) => { poll(); return x; });
     // 问 Claude：服务转给本机的 claude -p，一行一行流回来
     async function sample(turns, opts) {
       opts = opts || {};
@@ -2298,7 +2505,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (end.error) throw fail(end.error, { text: end.text || text, message: end.message });
       return { text: end.text || text };
     }
-    return { db, sample, files };
+    return { db, sample, files, topic };
   }
   // Claude Code 重新生成了学习页：手上没事就直接刷新，有没发出去的字就先提醒
   // 首页上写的那句话带在地址里（?ask=）：项目还是空的，就直接问它
