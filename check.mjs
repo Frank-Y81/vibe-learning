@@ -95,7 +95,14 @@ const outlineFixture = [
   { title: '第 2 章：纯文字的回答', ask: '（大纲检查：第 2 章的问题）', covers: ['术语三'] },
   { title: '第 3 章：还没开始的章', ask: '（大纲检查：第 3 章的问题）' },
 ];
-const qas = col('qa').concat([fixture, textOnly], notes, retells);
+// 批注的样例：问题上一段、回答上一段
+const annoFixture = {
+  id: 'zz-anno', at: '9999-01-01T02:00:00Z', q: '（批注检查：问题里的字）',
+  qanno: [{ id: 'anq1', start: 1, end: 5, text: '批注检查', body: '问题上的批注', at: '9999-01-01T02:00:00Z' }],
+  anno: [{ id: 'ana1', start: 0, end: 4, text: '回答里第', body: '回答上的批注', at: '9999-01-01T02:00:00Z' }],
+  blocks: [{ t: 'text', md: '回答里第一句话，用来选一段加批注。' }],
+};
+const qas = col('qa').concat([fixture, textOnly, annoFixture], notes, retells);
 const DATA = { qa: qas };
 const KINDS = ['draw', 'steps', 'tree', 'web', 'flow', 'compare', 'cause', 'analogy', 'layers', 'instance', 'timeline', 'scale', 'formula'];
 
@@ -777,6 +784,62 @@ const runner = `<script>
       if (document.querySelector('#stream .toc .toc-i[data-go="ch1"]')) out.push({ where: '自由问答', kind: '目录里不该有章的入口', detail: '' });
     },
   ];
+  // 批注那一遍：已有的批注能显示、点文字点亮右栏那张卡、能编辑、能新加一条
+  const annoSteps = [
+    () => checkStream('批注'),
+    () => {
+      const qa = document.querySelector('#main .qa[data-qa="zz-anno"]');
+      if (!qa) { out.push({ where: '批注', kind: '样例问答没出来', detail: '' }); return; }
+      if (!qa.querySelector('.q .an')) out.push({ where: '批注', kind: '问题上的批注没画出来', detail: '' });
+      if (!qa.querySelector('.a .an')) out.push({ where: '批注', kind: '回答上的批注没画出来', detail: '' });
+      const cards = [...document.querySelectorAll('#rail .card.anno')];
+      if (cards.length !== 2) out.push({ where: '批注', kind: '右栏应该有两张批注卡，实际 ' + cards.length, detail: '' });
+      const c = document.querySelector('#rail .card.anno[data-t="ana1"]');
+      if (!c || !/回答上的批注/.test(c.textContent)) out.push({ where: '批注', kind: '批注卡里没有写的那段文字', detail: '' });
+    },
+    () => { const an = document.querySelector('#main .qa[data-qa="zz-anno"] .a .an'); if (an) an.click(); },
+    () => {
+      const c = document.querySelector('#rail .card.anno[data-t="ana1"]');
+      if (!c || !c.classList.contains('on')) out.push({ where: '批注', kind: '点批注文字，右栏的卡没点亮', detail: '' });
+      if (!document.querySelector('#main .an[data-t="ana1"]').classList.contains('on')) out.push({ where: '批注', kind: '点批注文字，文字上没亮', detail: '' });
+      const e = document.querySelector('[data-annoedit="ana1"]');
+      if (e) e.click();
+    },
+    () => {
+      const ta = document.getElementById('anno-input');
+      if (!ta) { out.push({ where: '批注', kind: '点「编辑」没出来输入框', detail: '' }); return; }
+      if (!/回答上的批注/.test(ta.value)) out.push({ where: '批注', kind: '编辑框里不是原来的批注', detail: ta.value.slice(0, 20) });
+      const c = document.querySelector('[data-annocancel]');
+      if (c) c.click();
+    },
+    () => {
+      if (document.getElementById('anno-input')) out.push({ where: '批注', kind: '点了「取消」，输入框还在', detail: '' });
+      const root = document.querySelector('#main .qa[data-qa="zz-txt"] .a');
+      if (!root) { out.push({ where: '批注', kind: '找不到 zz-txt 的回答', detail: '' }); return; }
+      selectText(root, 0, 4);
+    },
+    () => {
+      const sb = document.getElementById('selbar');
+      if (sb.hidden) { out.push({ where: '批注', kind: '选中文字后没出工具条', detail: '' }); return; }
+      const b = sb.querySelector('[data-sb="anno"]');
+      if (!b) { out.push({ where: '批注', kind: '工具条上没有「批注」', detail: '' }); return; }
+      b.click();
+    },
+    () => {
+      const ta = document.getElementById('anno-input');
+      if (!ta) { out.push({ where: '批注', kind: '点「批注」后右栏没出空卡片', detail: '' }); return; }
+      if (ta.value) out.push({ where: '批注', kind: '新批注的输入框应该是空的', detail: '' });
+      ta.value = '自己写的一条批注';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      const sv = document.querySelector('[data-annosave]');
+      if (sv) sv.click();
+    },
+    () => {
+      const qa = document.querySelector('#main .qa[data-qa="zz-txt"]');
+      if (!qa.querySelector('.a .an')) out.push({ where: '批注', kind: '保存后，选中的段落没成批注样式', detail: '' });
+      if (!/自己写的一条批注/.test(document.getElementById('rail').textContent)) out.push({ where: '批注', kind: '保存后，右栏没有刚写的批注', detail: '' });
+    },
+  ];
   if (window.__VL_OUTLINE) { steps.length = 0; steps.push(...outlineSteps); }
   else if (window.__VL_FREE) { steps.length = 0; steps.push(...freeSteps); }
   let i = 0;
@@ -812,12 +875,15 @@ const topicFree = { ...topicObj, mode: 'free', outline: outlineFixture };
 const freeHtml = pageHtml.replace(/(<script type="application\/json" id="topic-data">)[\s\S]*?(<\/script>)/, (m, x, y) => x + JSON.stringify(topicFree).replace(/</g, '\\u003c') + y);
 const file3 = path.join(tmp, 'free.html');
 fs.writeFileSync(file3, buildPage(freeHtml, '<script>window.__VL_FREE = 1;</script>\n' + probe));
+const file4 = path.join(tmp, 'anno.html');
+fs.writeFileSync(file4, buildPage(pageHtml, '<script>window.__VL_ANNO = 1;</script>\n' + probe));
 
 let total = 0;
 const passes = [
   { file, sizes: [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']] },
   { file: file2, sizes: [['大纲·宽屏', '1500,900'], ['大纲·手机', '390,844']] },
   { file: file3, sizes: [['自由问答·宽屏', '1500,900']] },
+  { file: file4, sizes: [['批注·宽屏', '1500,900']] },
 ];
 for (const pass of passes) for (const [label, size] of pass.sizes) {
   let dom = '';

@@ -203,6 +203,11 @@ tspan.cm.on { fill: var(--accent); }
 /* ---------- 备注：引用的那段划线，卡片在侧栏 ---------- */
 .cm { border-bottom: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent); cursor: pointer; }
 .cm.on { border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* 批注：选中一段挂自己的文字，右栏一张卡；点文字点亮那张卡 */
+.an { border-bottom: 2px dotted color-mix(in srgb, var(--ok) 75%, transparent); cursor: pointer; }
+.an.on { background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.card.anno .anno-text { white-space: pre-wrap; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.anno-input { width: 100%; box-sizing: border-box; min-height: 62px; font: 13.5px/1.6 var(--f-body); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 8px; resize: vertical; }
 .card { position: absolute; left: 0; width: min(100%, 340px); container-type: inline-size; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; transition: top .18s ease, box-shadow .18s; cursor: pointer; }
 .card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--rule)); }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); z-index: 2; }
@@ -679,6 +684,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     finishing: null, // 正在写哪一章的小结（idx）
     sumEdit: null, // 哪一章的小结正在改
     scrollTo: null, // 换完页之后要滚到哪个元素
+    annoDraft: null, // 刚选中、还没保存的批注 { id, qa, w, start, end, text }
+    annoEdit: null, // 正在改的那条批注的 id
+    annoText: '', // 批注输入框里的字（重画后还在）
   };
 
   // ---------- 图：每种一个画法 ----------
@@ -1461,6 +1469,25 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // 删掉一条备注的按钮。正在回答的那条不给删
   const delHTML = (t, sep) => (S.pending && notePages(t).includes(S.pending.t) ? '' : (sep || '') + '<button type="button" class="cdel' + (delArm === t ? ' arm' : '') + '" data-del="' + esc(t) + '">' + delLabel(t) + '</button>');
   // 侧栏的一张备注卡片：引用的那段、这条备注里的问答、追问框
+  // 批注的卡片：引的那段 + 你写的字（纯文本，不解析 Markdown）。写/改的时候变成文本框
+  function annoCardHTML(qa, a, mode) {
+    const editing = mode === 'draft' || mode === 'edit';
+    const on = S.active === a.id;
+    const foot = editing
+      ? '<div class="card-foot"><div class="card-btns"><span></span><span class="card-acts"><button type="button" class="linkish" data-annocancel>取消</button><button type="button" class="linkish" data-annosave>保存</button></span></div></div>'
+      : '<div class="card-foot"><div class="card-btns"><span></span><span class="card-acts"><button type="button" class="linkish" data-annoedit="' + esc(a.id) + '">编辑</button><button type="button" class="linkish" data-annodel="' + esc(a.id) + '">删除</button></span></div></div>';
+    const body = editing
+      ? '<div class="card-body"><textarea class="anno-input" id="anno-input" placeholder="写点什么…">' + esc(S.annoText) + '</textarea></div>'
+      : '<div class="card-body"><div class="anno-text">' + esc(a.body) + '</div></div>';
+    return '<div class="card anno' + (on ? ' on' : '') + '" data-t="' + esc(a.id) + '" data-qa="' + esc(qa.id) + '">' +
+      '<div class="card-quote">' + esc(a.text) + '</div>' + body + foot + '</div>';
+  }
+  function annoCards(qs) {
+    let h = '';
+    for (const q of qs) for (const w of ['a', 'q']) for (const a of arr(q[annoKey(w)])) if (a && str(a.id)) h += annoCardHTML(q, a, S.annoEdit === a.id ? 'edit' : '');
+    if (S.annoDraft) { const q = qaById(S.annoDraft.qa); if (q && qs.includes(q)) h += annoCardHTML(q, S.annoDraft, 'draft'); }
+    return h;
+  }
   function cardHTML(n) {
     const qs = pageQAs(n.t);
     const pend = S.pending && S.pending.t === n.t;
@@ -1500,6 +1527,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const top = box.scrollTop;
     const atBottom = box.scrollHeight - top - box.clientHeight < 80;
     const focused = document.activeElement && document.activeElement.classList.contains('card-input') ? document.activeElement.dataset.t : null;
+    const focusedAnno = !!(document.activeElement && document.activeElement.classList.contains('anno-input'));
     const qs = pageQAs(t);
     let main = t === RT ? retellsHTML() : (t || OUTLINE().length ? headHTML(t) : '') + streamHTML(t, qs);
     if (!main) main = emptyHTML();
@@ -1508,7 +1536,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const oldToc = document.querySelector('#stream .toc');
     const tocTop = oldToc ? oldToc.scrollTop : 0;
     $('stream').innerHTML = (S.qas.length ? '<nav class="toc" aria-label="目录">' + tocHTML() + '</nav>' : '') +
-      '<div class="main" id="main">' + (trail ? '<nav class="trail inline" aria-label="这一页是怎么来的">' + trail + '</nav>' : '') + main + '</div><aside class="rail" id="rail" aria-label="备注">' + notes.map(cardHTML).join('') + '</aside>';
+      '<div class="main" id="main">' + (trail ? '<nav class="trail inline" aria-label="这一页是怎么来的">' + trail + '</nav>' : '') + main + '</div><aside class="rail" id="rail" aria-label="备注">' + notes.map(cardHTML).join('') + annoCards(qs) + '</aside>';
     // 目录重画后停在原来滚到的地方；换了页才把这一页滚进视野
     const toc = document.querySelector('#stream .toc');
     if (toc) {
@@ -1522,9 +1550,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     fixDrawings($('stream'));
     linkTimes($('stream'));
     applySteps($('stream'));
-    for (const qa of qs) { applyMarks(qa); applyAnchors(qa); }
+    for (const qa of qs) { applyMarks(qa); applyAnchors(qa); applyAnno(qa); }
     document.querySelectorAll('.card-input').forEach((el) => { if (el.value) fit(el, 120); });
     if (focused) { const el = document.querySelector('.card-input[data-t="' + CSS.escape(focused) + '"]'); if (el) el.focus({ preventScroll: true }); }
+    if (focusedAnno) { const el = document.getElementById('anno-input'); if (el) el.focus({ preventScroll: true }); }
     ro.disconnect();
     ro.observe($('main'));
     document.querySelectorAll('#rail .card').forEach((c) => ro.observe(c));
@@ -1573,7 +1602,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 宽窗口里问答区是放大的（见 --z）：量出来的位置是放大后的，卡片的 top 要按没放大的写
     const z = rail.currentCSSZoom || 1;
     const items = cards.map((c) => {
-      const a = main.querySelector('.cm[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.qa[data-qa="' + CSS.escape(c.dataset.qa) + '"]');
+      const a = main.querySelector('.cm[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.an[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.qa[data-qa="' + CSS.escape(c.dataset.qa) + '"]');
       return { c, want: a ? (a.getBoundingClientRect().top - base) / z - 8 : 0, h: c.offsetHeight };
     }).sort((x, y) => x.want - y.want);
     const pos = items.map((x) => x.want);
@@ -1587,7 +1616,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function activate(t) {
     S.active = t || null;
     document.querySelectorAll('#rail .card').forEach((c) => c.classList.toggle('on', c.dataset.t === S.active));
-    document.querySelectorAll('#main .cm').forEach((s) => s.classList.toggle('on', s.dataset.t === S.active));
+    document.querySelectorAll('#main .cm, #main .an').forEach((s) => s.classList.toggle('on', s.dataset.t === S.active));
     layoutRail();
   }
   // 还没问出去的空备注，点到别处就不要了
@@ -1957,6 +1986,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const answerOf = (qa) => document.querySelector('#main .qa[data-qa="' + CSS.escape(qa.id) + '"] .a');
   const questionOf = (qa) => document.querySelector('#main .qa[data-qa="' + CSS.escape(qa.id) + '"] .q');
   const marksKey = (w) => (w === 'q' ? 'qmarks' : 'marks');
+  const annoKey = (w) => (w === 'q' ? 'qanno' : 'anno');
   function textOffset(root, node, off) {
     const r = document.createRange();
     r.setStart(root, 0);
@@ -2013,6 +2043,21 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (r) wrapRange(root, r[0], r[1], (svg) => { const el = svg ? document.createElementNS(SVG_NS, 'tspan') : document.createElement('span'); el.setAttribute('class', 'cm' + (S.active === n.t ? ' on' : '')); el.dataset.t = n.t; if (colorOf(n.t)) el.dataset.tag = colorOf(n.t); return el; });
     }
   }
+  // 批注：把选中过的那几段包起来，点它就点亮右栏那张卡。正在写的、正在改的也包上（卡片要对得上位置）
+  function applyAnno(qa) {
+    for (const w of ['a', 'q']) {
+      const root = w === 'q' ? questionOf(qa) : answerOf(qa);
+      if (!root) continue;
+      const full = root.textContent;
+      const list = arr(qa[annoKey(w)]).slice();
+      if (S.annoDraft && S.annoDraft.qa === qa.id && S.annoDraft.w === w) list.push(S.annoDraft);
+      for (const a of list) {
+        if (!a || typeof a !== 'object' || !str(a.id)) continue;
+        const r = locate(full, a);
+        if (r) wrapRange(root, r[0], r[1], (svg) => { const el = svg ? document.createElementNS(SVG_NS, 'tspan') : document.createElement('span'); el.setAttribute('class', 'an' + (S.active === a.id ? ' on' : '')); el.dataset.t = a.id; return el; });
+      }
+    }
+  }
   function selectionInfo() {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -2026,7 +2071,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   function showBar(info, rect) {
     SB = info;
-    bar.innerHTML = (info.in === 'q' ? '' : '<button type="button" data-sb="note">问 Claude</button>') + (info.mark != null ? '<button type="button" data-sb="unmark">取消标记</button>' : '<button type="button" data-sb="mark">标记</button>');
+    bar.innerHTML = (info.in === 'q' ? '' : '<button type="button" data-sb="note">问 Claude</button>') + '<button type="button" data-sb="anno">批注</button>' + (info.mark != null ? '<button type="button" data-sb="unmark">取消标记</button>' : '<button type="button" data-sb="mark">标记</button>');
     bar.hidden = false;
     const w = bar.offsetWidth;
     const h = bar.offsetHeight;
@@ -2074,12 +2119,74 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     renderStream();
     saveQA(qa);
   }
+  // 批注：选一段，右栏立刻出一张空卡，写完「保存」；存在这一条问答的 anno / qanno 里
+  function dropAnnoDraft() {
+    const d = S.annoDraft;
+    if (!d || (S.annoText || '').trim()) return false;
+    S.annoDraft = null;
+    if (S.active === d.id) S.active = null;
+    renderStream();
+    return true;
+  }
+  function startAnno(info) {
+    const [a, b] = trimRange(info.full, info.start, info.end);
+    if (b <= a) return;
+    if (S.annoDraft && !dropAnnoDraft()) { toast('先把这个批注写完或者取消。'); return; }
+    S.annoEdit = null;
+    S.annoText = '';
+    S.annoDraft = { id: 'an' + newId(), qa: info.qa.id, w: info.in === 'q' ? 'q' : 'a', start: a, end: b, text: info.full.slice(a, b) };
+    S.active = S.annoDraft.id;
+    renderStream();
+    const el = $('anno-input');
+    if (el) el.focus({ preventScroll: true });
+  }
+  function cancelAnno() {
+    S.annoDraft = null; S.annoEdit = null; S.annoText = '';
+    renderStream();
+  }
+  function saveAnno() {
+    const el = $('anno-input');
+    const text = String(el ? el.value : S.annoText || '').trim();
+    if (!text) { toast('还没写内容。'); return; }
+    if (S.annoDraft) {
+      const d = S.annoDraft;
+      const qa = qaById(d.qa);
+      if (!qa) return;
+      const k = annoKey(d.w);
+      qa[k] = arr(qa[k]).concat([{ id: d.id, start: d.start, end: d.end, text: d.text, body: text, at: now() }]).sort((x, y) => x.start - y.start);
+      S.annoDraft = null; S.annoText = '';
+      renderStream();
+      saveQA(qa);
+      return;
+    }
+    if (S.annoEdit) {
+      for (const qa of S.qas) for (const w of ['a', 'q']) {
+        const a = arr(qa[annoKey(w)]).find((x) => x && x.id === S.annoEdit);
+        if (a) { a.body = text; S.annoEdit = null; S.annoText = ''; renderStream(); saveQA(qa); return; }
+      }
+    }
+  }
+  function delAnno(id) {
+    for (const qa of S.qas) for (const w of ['a', 'q']) {
+      const list = arr(qa[annoKey(w)]);
+      const i = list.findIndex((x) => x && x.id === id);
+      if (i < 0) continue;
+      list.splice(i, 1);
+      if (!list.length) delete qa[annoKey(w)];
+      if (S.annoEdit === id) { S.annoEdit = null; S.annoText = ''; }
+      if (S.active === id) S.active = null;
+      renderStream();
+      saveQA(qa);
+      return;
+    }
+  }
   function barAction(act) {
     const info = SB;
     hideBar();
     window.getSelection().removeAllRanges();
     if (!info) return;
     if (act === 'note') startNote(info);
+    else if (act === 'anno') startAnno(info);
     else if (act === 'mark') addMark(info);
     else if (act === 'unmark') {
       const key = marksKey(info.in);
@@ -2345,6 +2452,17 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const back = x.closest('[data-back]');
     if (back) { navigate(parentOf(back.dataset.back), { note: back.dataset.back }); return; }
     if (x.closest('[data-cancel]')) { delete S.inputs[S.draft && S.draft.t]; dropDraft(); return; }
+    // 批注卡片上的按钮：保存 / 取消 / 编辑 / 删除
+    if (x.closest('[data-annosave]')) { saveAnno(); return; }
+    if (x.closest('[data-annocancel]')) { cancelAnno(); return; }
+    const anEditEl = x.closest('[data-annoedit]');
+    if (anEditEl) {
+      const id = anEditEl.dataset.annoedit;
+      for (const qa of S.qas) for (const w of ['a', 'q']) { const a = arr(qa[annoKey(w)]).find((x) => x && x.id === id); if (a) { S.annoEdit = id; S.annoText = a.body || ''; S.active = id; renderStream(); const el = $('anno-input'); if (el) el.focus({ preventScroll: true }); return; } }
+      return;
+    }
+    const anDelEl = x.closest('[data-annodel]');
+    if (anDelEl) { delAnno(anDelEl.dataset.annodel); return; }
     const card = x.closest('#rail .card');
     if (card) {
       const t = card.dataset.t;
@@ -2357,6 +2475,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (!window.getSelection().isCollapsed) return;
     const cm = x.closest('#main .cm');
     if (cm) { if (S.draft && S.draft.t !== cm.dataset.t) dropDraft(); activate(cm.dataset.t); return; }
+    // 点批注过的文字：点亮右栏那张卡
+    const anEl = x.closest('#main .an');
+    if (anEl) { if (S.annoDraft && S.annoDraft.id !== anEl.dataset.t) dropAnnoDraft(); activate(anEl.dataset.t); return; }
     const mk = x.closest('#main .hl');
     if (mk) {
       const qa = qaById(mk.closest('.qa').dataset.qa);
@@ -2366,15 +2487,17 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (m) showBar({ qa, in: w, mark: i, start: m.start, end: m.end, full: (w === 'q' ? questionOf(qa) : answerOf(qa)).textContent }, mk.getBoundingClientRect());
       return;
     }
-    if (x.closest('#stream')) { if (!dropDraft()) activate(null); }
+    if (x.closest('#stream')) { if (!dropDraft() && !dropAnnoDraft()) activate(null); }
   });
   $('stream').addEventListener('keydown', (e) => {
+    if (e.target.classList && e.target.classList.contains('anno-input') && e.key === 'Escape') { e.preventDefault(); cancelAnno(); return; }
     const el = e.target.closest && e.target.closest('.card-input');
     if (!el) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask(el.value, { t: el.dataset.t, card: true }); }
     else if (e.key === 'Escape') { el.blur(); if (!dropDraft()) activate(null); }
   });
   $('stream').addEventListener('input', (e) => {
+    if (e.target.classList.contains('anno-input')) { S.annoText = e.target.value; return; }
     if (!e.target.classList.contains('card-input')) return;
     S.inputs[e.target.dataset.t] = e.target.value;
     fit(e.target, 120);
