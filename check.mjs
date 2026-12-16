@@ -767,7 +767,18 @@ const runner = `<script>
       if (!document.querySelector('[data-sum="0"]')) out.push({ where: '小结', kind: '取消后小结卡不见了', detail: '' });
     },
   ];
+  // 自由问答那一遍：不分章、没有小结和「学完了」、目录顶层回到开头那一页
+  const freeSteps = [
+    () => checkStream('自由问答'),
+    () => {
+      if (document.querySelector('#main .chap-head')) out.push({ where: '自由问答', kind: '自由问答的项目不该有章页头', detail: '' });
+      if (document.querySelector('[data-sum], [data-chapdone]')) out.push({ where: '自由问答', kind: '自由问答的项目不该有小结和「学完了」', detail: '' });
+      if (!document.querySelector('#stream .toc .toc-i[data-go=""]')) out.push({ where: '自由问答', kind: '目录顶层不是开头那一页', detail: '' });
+      if (document.querySelector('#stream .toc .toc-i[data-go="ch1"]')) out.push({ where: '自由问答', kind: '目录里不该有章的入口', detail: '' });
+    },
+  ];
   if (window.__VL_OUTLINE) { steps.length = 0; steps.push(...outlineSteps); }
+  else if (window.__VL_FREE) { steps.length = 0; steps.push(...freeSteps); }
   let i = 0;
   function next() {
     if (i === steps.length) {
@@ -796,10 +807,17 @@ const outlineHtml = pageHtml.replace(/(<script type="application\/json" id="topi
 const file2 = path.join(tmp, 'outline.html');
 fs.writeFileSync(file2, buildPage(outlineHtml, '<script>window.__VL_OUTLINE = 1;</script>\n' + probe));
 
+// 第三遍：自由问答（mode:'free'）——就算 topic 里残留着 outline，也按不分章渲染
+const topicFree = { ...topicObj, mode: 'free', outline: outlineFixture };
+const freeHtml = pageHtml.replace(/(<script type="application\/json" id="topic-data">)[\s\S]*?(<\/script>)/, (m, x, y) => x + JSON.stringify(topicFree).replace(/</g, '\\u003c') + y);
+const file3 = path.join(tmp, 'free.html');
+fs.writeFileSync(file3, buildPage(freeHtml, '<script>window.__VL_FREE = 1;</script>\n' + probe));
+
 let total = 0;
 const passes = [
   { file, sizes: [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']] },
   { file: file2, sizes: [['大纲·宽屏', '1500,900'], ['大纲·手机', '390,844']] },
+  { file: file3, sizes: [['自由问答·宽屏', '1500,900']] },
 ];
 for (const pass of passes) for (const [label, size] of pass.sizes) {
   let dom = '';

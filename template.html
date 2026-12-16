@@ -956,7 +956,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const fmtTime = (sec) => { const n = Math.max(0, Math.floor(sec)); const h = Math.floor(n / 3600); const m = Math.floor((n % 3600) / 60); const x = n % 60; return h + ':' + String(m).padStart(2, '0') + ':' + String(x).padStart(2, '0'); };
   const pageQAs = (t) => S.qas.filter((q) => pageOf(q) === t);
   // 大纲：一章是一个最小概念。没有大纲的项目不分章，一切照旧；课程项目也不分章
-  const OUTLINE = () => (COURSE() ? [] : arr(TOPIC.outline).filter((c) => c && str(c.title)));
+  const OUTLINE = () => (COURSE() || TOPIC.mode === 'free' ? [] : arr(TOPIC.outline).filter((c) => c && str(c.title)));
   const chOf = (qa) => { const o = OUTLINE(); const n = Number(qa && qa.chapter); return o.length && Number.isInteger(n) && n >= 0 && n < o.length ? n : 0; };
   const CHP = /^ch(\d+)$/;
   const chapterPage = (i) => (i ? 'ch' + i : '');
@@ -1337,7 +1337,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
         '<div class="chap-foot"><button type="button" class="chap-btn" data-chapdone="' + ci + '"' + (S.finishing === ci ? ' disabled' : '') + '>' + (str(o[ci].summary) ? '更新小结' : '这一章学完了') + '</button></div>';
     }
     const lessons = !t && COURSE() ? qs.filter(isLesson) : [];
-    if (!lessons.length) return qs.map(qaHTML).join('') + (p ? pend() : '');
+    // 大纲模式的项目，开题没给出大纲（或者重试还在跑）：开头那一页给一行提示和重试按钮
+    const miss = !t && TOPIC.mode === 'outline' && !TOPIC.preparing ? '<p class="hint need-ol">这一章的大纲没生成出来。<button type="button" class="linkish" data-reoutline>重新生成大纲</button></p>' : '';
+    if (!lessons.length) return miss + qs.map(qaHTML).join('') + (p ? pend() : '');
     const ids = new Set(lessons.map((q) => q.id));
     const after = {};
     const loose = [];
@@ -2318,6 +2320,17 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (go) { closeMap(); navigate(go.dataset.go, { qa: go.dataset.qa, mark: go.dataset.mark != null ? +go.dataset.mark : null, in: go.dataset.in }); return; }
     const s = x.closest('[data-starter]');
     if (s) { ask(arr(TOPIC.starters)[+s.dataset.starter]); return; }
+    // 大纲模式、开题没给出大纲：点「重新生成大纲」重跑一遍开题
+    const ro = x.closest('[data-reoutline]');
+    if (ro) {
+      if (!S.outline) { toast('连不上本机服务。'); return; }
+      if (TOPIC.preparing) return;
+      TOPIC.preparing = true;
+      renderStream();
+      toast('正在重新生成大纲…');
+      S.outline().catch(() => { TOPIC.preparing = false; renderStream(); toast('没发出去，再试一次。'); });
+      return;
+    }
     // 大纲：章页底下的小结能编辑、「这一章学完了」能点
     const chDone = x.closest('[data-chapdone]');
     if (chDone) { finishChapter(+chDone.dataset.chapdone); return; }
@@ -2399,6 +2412,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     S.db = svc ? svc.db : null;
     S.files = svc ? svc.files : null;
     S.topic = svc ? svc.topic : null;
+    S.outline = svc ? svc.outline : null;
     if (svc) {
       let first = true;
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
@@ -2466,6 +2480,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const files = { read: (name) => call('api/file?name=' + q(name)) };
     // 只改大纲每一章的小结（和它引的那张图）——服务端只收这两个字段
     const topic = (data) => call('api/topic', body('PUT', data)).then((x) => { poll(); return x; });
+    // 重新开题（大纲模式的项目，开题没给出大纲）
+    const outline = () => call('api/outline', body('POST', {})).then((x) => { poll(); return x; });
     // 问 Claude：服务转给本机的 claude -p，一行一行流回来
     async function sample(turns, opts) {
       opts = opts || {};
@@ -2505,7 +2521,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       if (end.error) throw fail(end.error, { text: end.text || text, message: end.message });
       return { text: end.text || text };
     }
-    return { db, sample, files, topic };
+    return { db, sample, files, topic, outline };
   }
   // Claude Code 重新生成了学习页：手上没事就直接刷新，有没发出去的字就先提醒
   // 首页上写的那句话带在地址里（?ask=）：项目还是空的，就直接问它
