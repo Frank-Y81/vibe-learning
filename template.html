@@ -203,11 +203,12 @@ tspan.cm.on { fill: var(--accent); }
 /* ---------- 备注：引用的那段划线，卡片在侧栏 ---------- */
 .cm { border-bottom: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent); cursor: pointer; }
 .cm.on { border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
-/* 批注：选中一段挂自己的文字，右栏一张卡；点文字点亮那张卡 */
-.an { border-bottom: 2px dotted color-mix(in srgb, var(--ok) 75%, transparent); cursor: pointer; }
-.an.on { background: color-mix(in srgb, var(--ok) 15%, transparent); }
-.card.anno .anno-text { white-space: pre-wrap; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
-.anno-input { width: 100%; box-sizing: border-box; min-height: 62px; font: 13.5px/1.6 var(--f-body); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; padding: 8px; resize: vertical; }
+/* 批注：只在文字下面加一条线（用 text-decoration，不改文字排布）；右栏的卡片点了文字才出现 */
+.ann { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ok) 75%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; cursor: pointer; }
+.ann.on { text-decoration-color: var(--ok); }
+.card.anno .anno-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.anno-input { display: block; width: 100%; box-sizing: border-box; min-height: 56px; margin-top: 6px; font-family: inherit; font-size: 13.5px; line-height: 1.6; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 7px 9px; resize: vertical; }
+.anno-input:focus { outline: none; border-color: var(--accent); }
 .card { position: absolute; left: 0; width: min(100%, 340px); container-type: inline-size; background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; transition: top .18s ease, box-shadow .18s; cursor: pointer; }
 .card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--rule)); }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); z-index: 2; }
@@ -1484,7 +1485,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   function annoCards(qs) {
     let h = '';
-    for (const q of qs) for (const w of ['a', 'q']) for (const a of arr(q[annoKey(w)])) if (a && str(a.id)) h += annoCardHTML(q, a, S.annoEdit === a.id ? 'edit' : '');
+    for (const q of qs) for (const w of ['a', 'q']) for (const a of arr(q[annoKey(w)])) {
+      if (!a || !str(a.id)) continue;
+      // 批注卡片平时不占右栏：正在写的、正在改的，和刚点过的那一条才出来
+      if (S.annoEdit === a.id) h += annoCardHTML(q, a, 'edit');
+      else if (S.active === a.id) h += annoCardHTML(q, a, '');
+    }
     if (S.annoDraft) { const q = qaById(S.annoDraft.qa); if (q && qs.includes(q)) h += annoCardHTML(q, S.annoDraft, 'draft'); }
     return h;
   }
@@ -1552,6 +1558,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     applySteps($('stream'));
     for (const qa of qs) { applyMarks(qa); applyAnchors(qa); applyAnno(qa); }
     document.querySelectorAll('.card-input').forEach((el) => { if (el.value) fit(el, 120); });
+    { const ai = document.getElementById('anno-input'); if (ai) fit(ai, 240); }
     if (focused) { const el = document.querySelector('.card-input[data-t="' + CSS.escape(focused) + '"]'); if (el) el.focus({ preventScroll: true }); }
     if (focusedAnno) { const el = document.getElementById('anno-input'); if (el) el.focus({ preventScroll: true }); }
     ro.disconnect();
@@ -1602,7 +1609,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 宽窗口里问答区是放大的（见 --z）：量出来的位置是放大后的，卡片的 top 要按没放大的写
     const z = rail.currentCSSZoom || 1;
     const items = cards.map((c) => {
-      const a = main.querySelector('.cm[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.an[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.qa[data-qa="' + CSS.escape(c.dataset.qa) + '"]');
+      const a = main.querySelector('.cm[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.ann[data-t="' + CSS.escape(c.dataset.t) + '"]') || main.querySelector('.qa[data-qa="' + CSS.escape(c.dataset.qa) + '"]');
       return { c, want: a ? (a.getBoundingClientRect().top - base) / z - 8 : 0, h: c.offsetHeight };
     }).sort((x, y) => x.want - y.want);
     const pos = items.map((x) => x.want);
@@ -1614,11 +1621,15 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     rail.style.minHeight = Math.ceil(pos[last] + items[last].h + 24) + 'px';
   }
   function activate(t) {
+    const prev = S.active;
     S.active = t || null;
     document.querySelectorAll('#rail .card').forEach((c) => c.classList.toggle('on', c.dataset.t === S.active));
-    document.querySelectorAll('#main .cm, #main .an').forEach((s) => s.classList.toggle('on', s.dataset.t === S.active));
+    document.querySelectorAll('#main .cm, #main .ann').forEach((s) => s.classList.toggle('on', s.dataset.t === S.active));
+    // 批注卡片点了文字才出现：点亮/熄掉一条批注时要重画右栏
+    if (isAnnoId(S.active) || isAnnoId(prev)) renderStream();
     layoutRail();
   }
+  const isAnnoId = (id) => typeof id === 'string' && id.startsWith('an');
   // 还没问出去的空备注，点到别处就不要了
   // 刚点开、还没说第一句的复述页不在这里扔：它就是正打开着的这一页
   function dropDraft() {
@@ -2054,7 +2065,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       for (const a of list) {
         if (!a || typeof a !== 'object' || !str(a.id)) continue;
         const r = locate(full, a);
-        if (r) wrapRange(root, r[0], r[1], (svg) => { const el = svg ? document.createElementNS(SVG_NS, 'tspan') : document.createElement('span'); el.setAttribute('class', 'an' + (S.active === a.id ? ' on' : '')); el.dataset.t = a.id; return el; });
+        if (r) wrapRange(root, r[0], r[1], (svg) => { const el = svg ? document.createElementNS(SVG_NS, 'tspan') : document.createElement('span'); el.setAttribute('class', 'ann' + (S.active === a.id ? ' on' : '')); el.dataset.t = a.id; return el; });
       }
     }
   }
@@ -2476,7 +2487,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const cm = x.closest('#main .cm');
     if (cm) { if (S.draft && S.draft.t !== cm.dataset.t) dropDraft(); activate(cm.dataset.t); return; }
     // 点批注过的文字：点亮右栏那张卡
-    const anEl = x.closest('#main .an');
+    const anEl = x.closest('#main .ann');
     if (anEl) { if (S.annoDraft && S.annoDraft.id !== anEl.dataset.t) dropAnnoDraft(); activate(anEl.dataset.t); return; }
     const mk = x.closest('#main .hl');
     if (mk) {
@@ -2497,7 +2508,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     else if (e.key === 'Escape') { el.blur(); if (!dropDraft()) activate(null); }
   });
   $('stream').addEventListener('input', (e) => {
-    if (e.target.classList.contains('anno-input')) { S.annoText = e.target.value; return; }
+    if (e.target.classList.contains('anno-input')) { S.annoText = e.target.value; fit(e.target, 240); return; }
     if (!e.target.classList.contains('card-input')) return;
     S.inputs[e.target.dataset.t] = e.target.value;
     fit(e.target, 120);

@@ -784,26 +784,37 @@ const runner = `<script>
       if (document.querySelector('#stream .toc .toc-i[data-go="ch1"]')) out.push({ where: '自由问答', kind: '目录里不该有章的入口', detail: '' });
     },
   ];
-  // 批注那一遍：已有的批注能显示、点文字点亮右栏那张卡、能编辑、能新加一条
+  // 批注那一遍：平时右栏没有批注卡；点文字才出现，点到别处收起；能编辑；能新加一条
   const annoSteps = [
     () => checkStream('批注'),
     () => {
       const qa = document.querySelector('#main .qa[data-qa="zz-anno"]');
       if (!qa) { out.push({ where: '批注', kind: '样例问答没出来', detail: '' }); return; }
-      if (!qa.querySelector('.q .an')) out.push({ where: '批注', kind: '问题上的批注没画出来', detail: '' });
-      if (!qa.querySelector('.a .an')) out.push({ where: '批注', kind: '回答上的批注没画出来', detail: '' });
-      const cards = [...document.querySelectorAll('#rail .card.anno')];
-      if (cards.length !== 2) out.push({ where: '批注', kind: '右栏应该有两张批注卡，实际 ' + cards.length, detail: '' });
-      const c = document.querySelector('#rail .card.anno[data-t="ana1"]');
-      if (!c || !/回答上的批注/.test(c.textContent)) out.push({ where: '批注', kind: '批注卡里没有写的那段文字', detail: '' });
+      if (!qa.querySelector('.q .ann')) out.push({ where: '批注', kind: '问题上的批注没画出来', detail: '' });
+      if (!qa.querySelector('.a .ann')) out.push({ where: '批注', kind: '回答上的批注没画出来', detail: '' });
+      // 批注只能是一条线：display 必须是 inline，不然会改文字的换行和排布
+      const annEl = qa.querySelector('.a .ann');
+      if (annEl && getComputedStyle(annEl).display !== 'inline') out.push({ where: '批注', kind: '批注把文字变成非内联了（会改换行）', detail: getComputedStyle(annEl).display });
+      if (document.querySelector('#rail .card.anno')) out.push({ where: '批注', kind: '不点文字，右栏不该有批注卡', detail: '' });
     },
-    () => { const an = document.querySelector('#main .qa[data-qa="zz-anno"] .a .an'); if (an) an.click(); },
+    () => { const an = document.querySelector('#main .qa[data-qa="zz-anno"] .a .ann'); if (an) an.click(); },
     () => {
-      const c = document.querySelector('#rail .card.anno[data-t="ana1"]');
-      if (!c || !c.classList.contains('on')) out.push({ where: '批注', kind: '点批注文字，右栏的卡没点亮', detail: '' });
-      if (!document.querySelector('#main .an[data-t="ana1"]').classList.contains('on')) out.push({ where: '批注', kind: '点批注文字，文字上没亮', detail: '' });
+      const cards = [...document.querySelectorAll('#rail .card.anno')];
+      if (cards.length !== 1) { out.push({ where: '批注', kind: '点一处批注文字，右栏应该只出那一张卡，实际 ' + cards.length + ' 张', detail: '' }); return; }
+      if (cards[0].dataset.t !== 'ana1') out.push({ where: '批注', kind: '点出来的不是那条批注的卡', detail: cards[0].dataset.t });
+      if (!/回答上的批注/.test(cards[0].textContent)) out.push({ where: '批注', kind: '批注卡里没有写的那段文字', detail: '' });
+      if (!document.querySelector('#main .ann[data-t="ana1"]').classList.contains('on')) out.push({ where: '批注', kind: '点批注文字，文字上的线没变化', detail: '' });
+    },
+    () => { const main = document.getElementById('main'); if (main) main.click(); },
+    () => {
+      if (document.querySelector('#rail .card.anno')) out.push({ where: '批注', kind: '点到别处，批注卡没收起', detail: '' });
+      const an = document.querySelector('#main .qa[data-qa="zz-anno"] .a .ann');
+      if (an) an.click();
+    },
+    () => {
       const e = document.querySelector('[data-annoedit="ana1"]');
-      if (e) e.click();
+      if (!e) { out.push({ where: '批注', kind: '点开的批注卡上没有「编辑」', detail: '' }); return; }
+      e.click();
     },
     () => {
       const ta = document.getElementById('anno-input');
@@ -829,14 +840,15 @@ const runner = `<script>
       const ta = document.getElementById('anno-input');
       if (!ta) { out.push({ where: '批注', kind: '点「批注」后右栏没出空卡片', detail: '' }); return; }
       if (ta.value) out.push({ where: '批注', kind: '新批注的输入框应该是空的', detail: '' });
-      ta.value = '自己写的一条批注';
+      ta.value = '自己写的一条批注\\n第二行\\n第三行\\n第四行\\n第五行';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!(parseFloat(ta.style.height) > 56)) out.push({ where: '批注', kind: '输入框没有跟着内容变长', detail: 'height=' + ta.style.height });
       const sv = document.querySelector('[data-annosave]');
       if (sv) sv.click();
     },
     () => {
       const qa = document.querySelector('#main .qa[data-qa="zz-txt"]');
-      if (!qa.querySelector('.a .an')) out.push({ where: '批注', kind: '保存后，选中的段落没成批注样式', detail: '' });
+      if (!qa.querySelector('.a .ann')) out.push({ where: '批注', kind: '保存后，选中的段落没成批注样式', detail: '' });
       if (!/自己写的一条批注/.test(document.getElementById('rail').textContent)) out.push({ where: '批注', kind: '保存后，右栏没有刚写的批注', detail: '' });
     },
   ];
