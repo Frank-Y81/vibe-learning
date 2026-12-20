@@ -322,11 +322,11 @@ const runner = `<script>
       cm.click();
     },
     () => {
-      // 这段划线上还叠着标记（样例里同一段既标黄又是备注）：点它先弹选择条，点「看备注」才点亮卡片
+      // 这段划线上还叠着标记（样例里同一段既标黄又是备注）：点它先弹选择条，点「看回复」才点亮卡片
       const pb = document.getElementById('pickbar');
       if (!pb.hidden) {
-        const pick = [...pb.querySelectorAll('button')].find((x) => /看备注/.test(x.textContent));
-        if (!pick) { out.push({ where: '开头那页', kind: '划线 + 标记叠着时，选择条上没有「看备注」', detail: pb.textContent.replace(/\s+/g, ' ').trim() }); return; }
+        const pick = [...pb.querySelectorAll('button')].find((x) => /看回复/.test(x.textContent));
+        if (!pick) { out.push({ where: '开头那页', kind: '划线 + 标记叠着时，选择条上没有「看回复」', detail: pb.textContent.replace(/\s+/g, ' ').trim() }); return; }
         pick.click();
       }
       const card = document.querySelector('#rail .card[data-t="zz-t1"]');
@@ -885,7 +885,7 @@ const runner = `<script>
       const pb = document.getElementById('pickbar');
       if (pb.hidden) { out.push({ where: '批注', kind: '叠着三样的字点了没弹选择条', detail: '' }); return; }
       const txt = pb.textContent.replace(/\s+/g, ' ').trim();
-      if (!/看批注/.test(txt) || !/看备注/.test(txt) || !/取消标记/.test(txt)) out.push({ where: '批注', kind: '选择条上按钮不全', detail: txt });
+      if (!/看批注/.test(txt) || !/看回复/.test(txt) || !/取消标记/.test(txt)) out.push({ where: '批注', kind: '选择条上按钮不全', detail: txt });
       const un = [...pb.querySelectorAll('button')].find((b) => /取消标记/.test(b.textContent));
       if (un) un.click();
     },

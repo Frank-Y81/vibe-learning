@@ -2218,7 +2218,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     S.pick = h;
     const pb = $('pickbar');
     pb.innerHTML = h.anno.map((id) => '<button type="button" data-pk="anno" data-id="' + esc(id) + '">看批注</button>').join('') +
-      h.cm.map((t) => '<button type="button" data-pk="cm" data-id="' + esc(t) + '">看备注</button>').join('') +
+      h.cm.map((t) => '<button type="button" data-pk="cm" data-id="' + esc(t) + '">看回复</button>').join('') +
       h.mark.map((m) => '<button type="button" data-pk="mark" data-i="' + m.i + '">取消标记</button>').join('');
     pb.hidden = false;
     const r = h.anchor.getBoundingClientRect();
