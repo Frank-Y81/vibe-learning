@@ -603,6 +603,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   </section>
 </div>
 <div class="selbar" id="selbar" role="toolbar" aria-label="选中的这段" hidden></div>
+<div class="selbar" id="pickbar" role="toolbar" aria-label="这处文字上叠着的东西" hidden></div>
 <div class="cpop" id="cpop" role="menu" aria-label="给这一页标颜色" hidden></div>
 <div class="modal" id="modal" hidden><div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><b id="modal-title"></b><button type="button" class="btn sm" id="modal-close">关闭</button></div><div class="modal-body" id="modal-body"></div></div></div>
 <div class="toast" id="toast" role="status" hidden></div>
@@ -688,6 +689,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     annoDraft: null, // 刚选中、还没保存的批注 { id, qa, w, start, end, text }
     annoEdit: null, // 正在改的那条批注的 id
     annoText: '', // 批注输入框里的字（重画后还在）
+    pick: null, // 点的这处文字上叠着好几样时，正在选的那一份（批注/备注/标记）
   };
 
   // ---------- 图：每种一个画法 ----------
@@ -2191,6 +2193,59 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       return;
     }
   }
+  // 一处文字上可能叠着好几样（批注、备注锚点、标记）：点击时先看它身上压了哪几样。
+  // 只有一样就直接执行；两样以上就弹一个小选择条，让用户挑
+  function textOverlaps(x) {
+    const el = x.closest ? x.closest('#main .ann, #main .cm, #main .hl') : null;
+    if (!el) return null;
+    const qa = qaById(el.closest('.qa').dataset.qa);
+    const h = { anno: [], cm: [], mark: [], qa, anchor: el };
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.classList.contains('ann')) h.anno.push(n.dataset.t);
+      else if (n.classList.contains('cm')) h.cm.push(n.dataset.t);
+      else if (n.classList.contains('hl')) h.mark.push({ qa, w: n.dataset.in === 'q' ? 'q' : 'a', i: +n.dataset.m });
+      if (n.classList.contains('a') || n.classList.contains('q')) break;
+    }
+    return h.anno.length + h.cm.length + h.mark.length ? h : null;
+  }
+  function showMarkBar(m, el) {
+    const mm = m.qa && arr(m.qa[marksKey(m.w)])[m.i];
+    if (!mm) return;
+    showBar({ qa: m.qa, in: m.w, mark: m.i, start: mm.start, end: mm.end, full: (m.w === 'q' ? questionOf(m.qa) : answerOf(m.qa)).textContent }, el.getBoundingClientRect());
+  }
+  function hidePick() { S.pick = null; $('pickbar').hidden = true; }
+  function showPick(h) {
+    S.pick = h;
+    const pb = $('pickbar');
+    pb.innerHTML = h.anno.map((id) => '<button type="button" data-pk="anno" data-id="' + esc(id) + '">看批注</button>').join('') +
+      h.cm.map((t) => '<button type="button" data-pk="cm" data-id="' + esc(t) + '">看备注</button>').join('') +
+      h.mark.map((m) => '<button type="button" data-pk="mark" data-i="' + m.i + '">取消标记</button>').join('');
+    pb.hidden = false;
+    const r = h.anchor.getBoundingClientRect();
+    const w = pb.offsetWidth, hh = pb.offsetHeight;
+    const head = document.querySelector('.top').getBoundingClientRect().bottom;
+    const top = r.top - hh - 10 < head ? r.bottom + 10 : r.top - hh - 10;
+    pb.style.top = Math.min(innerHeight - hh - 8, Math.max(head + 4, top)) + 'px';
+    pb.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  }
+  function pickAction(pk, b) {
+    const h = S.pick;
+    hidePick();
+    if (!h) return;
+    if (pk === 'anno') { if (S.annoDraft && S.annoDraft.id !== b.dataset.id) dropAnnoDraft(); activate(b.dataset.id); return; }
+    if (pk === 'cm') { if (S.draft && S.draft.t !== b.dataset.id) dropDraft(); activate(b.dataset.id); return; }
+    if (pk === 'mark') {
+      const m = h.mark.find((x2) => x2.i === +b.dataset.i);
+      const list = m ? arr(m.qa[marksKey(m.w)]) : [];
+      if (!m || !list[m.i]) return;
+      list.splice(m.i, 1);
+      if (!list.length) delete m.qa[marksKey(m.w)];
+      renderStream();
+      saveQA(m.qa);
+    }
+  }
+  $('pickbar').addEventListener('mousedown', (e) => e.preventDefault());
+  $('pickbar').addEventListener('click', (e) => { const b = e.target.closest('[data-pk]'); if (b) pickAction(b.dataset.pk, b); });
   function barAction(act) {
     const info = SB;
     hideBar();
@@ -2219,6 +2274,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   $('stream-scroll').addEventListener('scroll', () => {
     if (bar.hidden) return;
     // 点一处标记出来的工具条：页面滚动时跟着标记走。这时本来就没选中文字，不能因此收起来
+    hidePick();
     if (SB && SB.mark != null && window.getSelection().isCollapsed) {
       const mk = document.querySelector('#qa-' + CSS.escape(SB.qa.id) + ' ' + (SB.in === 'q' ? '.q' : '.a') + ' .hl[data-m="' + SB.mark + '"]');
       if (mk) showBar(SB, mk.getBoundingClientRect()); else hideBar();
@@ -2411,6 +2467,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const del = x.closest('[data-del]');
     if (del) { if (del.dataset.del === delArm) deleteNote(del.dataset.del); else armDelete(del.dataset.del); return; }
     disarmDelete();
+    if (!x.closest || !x.closest('#pickbar')) hidePick();
     // 课程：点时间，视频跳过去；一步步的图翻页；截图看大图；顶栏跳到预习、学、复习
     const ts = x.closest('.ts');
     if (ts && window.getSelection().isCollapsed) { e.preventDefault(); openVideo(+ts.dataset.ts); return; }
@@ -2484,18 +2541,18 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       return;
     }
     if (!window.getSelection().isCollapsed) return;
-    const cm = x.closest('#main .cm');
-    if (cm) { if (S.draft && S.draft.t !== cm.dataset.t) dropDraft(); activate(cm.dataset.t); return; }
-    // 点批注过的文字：点亮右栏那张卡
-    const anEl = x.closest('#main .ann');
-    if (anEl) { if (S.annoDraft && S.annoDraft.id !== anEl.dataset.t) dropAnnoDraft(); activate(anEl.dataset.t); return; }
-    const mk = x.closest('#main .hl');
-    if (mk) {
-      const qa = qaById(mk.closest('.qa').dataset.qa);
-      const w = mk.dataset.in === 'q' ? 'q' : 'a';
-      const i = +mk.dataset.m;
-      const m = qa && arr(qa[marksKey(w)])[i];
-      if (m) showBar({ qa, in: w, mark: i, start: m.start, end: m.end, full: (w === 'q' ? questionOf(qa) : answerOf(qa)).textContent }, mk.getBoundingClientRect());
+    const hits = textOverlaps(x);
+    if (hits) {
+      const total = hits.anno.length + hits.cm.length + hits.mark.length;
+      if (total === 1) {
+        if (hits.anno.length) { if (S.annoDraft && S.annoDraft.id !== hits.anno[0]) dropAnnoDraft(); activate(hits.anno[0]); return; }
+        if (hits.cm.length) { if (S.draft && S.draft.t !== hits.cm[0]) dropDraft(); activate(hits.cm[0]); return; }
+        showMarkBar(hits.mark[0], hits.anchor);
+        return;
+      }
+      // 叠着好几样：弹选择条，让用户挑
+      hideBar();
+      showPick(hits);
       return;
     }
     if (x.closest('#stream')) { if (!dropDraft() && !dropAnnoDraft()) activate(null); }

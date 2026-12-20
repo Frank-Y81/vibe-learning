@@ -322,6 +322,13 @@ const runner = `<script>
       cm.click();
     },
     () => {
+      // 这段划线上还叠着标记（样例里同一段既标黄又是备注）：点它先弹选择条，点「看备注」才点亮卡片
+      const pb = document.getElementById('pickbar');
+      if (!pb.hidden) {
+        const pick = [...pb.querySelectorAll('button')].find((x) => /看备注/.test(x.textContent));
+        if (!pick) { out.push({ where: '开头那页', kind: '划线 + 标记叠着时，选择条上没有「看备注」', detail: pb.textContent.replace(/\s+/g, ' ').trim() }); return; }
+        pick.click();
+      }
       const card = document.querySelector('#rail .card[data-t="zz-t1"]');
       if (!card.classList.contains('on')) out.push({ where: '开头那页', kind: '点划线的文字，卡片没点开', detail: '' });
       if (getComputedStyle(card.querySelector('.card-input')).display === 'none') out.push({ where: '开头那页', kind: '点开的卡片没有追问框', detail: '' });
@@ -851,9 +858,58 @@ const runner = `<script>
       if (!qa.querySelector('.a .ann')) out.push({ where: '批注', kind: '保存后，选中的段落没成批注样式', detail: '' });
       if (!/自己写的一条批注/.test(document.getElementById('rail').textContent)) out.push({ where: '批注', kind: '保存后，右栏没有刚写的批注', detail: '' });
     },
+    // 同一段字上再叠上「标记」和「问 Claude（备注）」：三样都有时点它应该弹选择条
+    () => { selectText(document.querySelector('#main .qa[data-qa="zz-txt"] .a'), 0, 4); },
+    () => {
+      const sb = document.getElementById('selbar');
+      const b = !sb.hidden && sb.querySelector('[data-sb="mark"]');
+      if (!b) { out.push({ where: '批注', kind: '选择条：选中文字没出「标记」', detail: '' }); return; }
+      b.click();
+    },
+    () => { selectText(document.querySelector('#main .qa[data-qa="zz-txt"] .a'), 0, 4); },
+    () => {
+      const sb = document.getElementById('selbar');
+      const b = !sb.hidden && sb.querySelector('[data-sb="note"]');
+      if (!b) { out.push({ where: '批注', kind: '选择条：选中文字没出「问 Claude」', detail: '' }); return; }
+      b.click();
+    },
+    () => {
+      const a = document.querySelector('#main .qa[data-qa="zz-txt"] .a');
+      if (!a.querySelector('.hl') || !a.querySelector('.cm') || !a.querySelector('.ann')) { out.push({ where: '批注', kind: '选择条：三样没叠成', detail: !!a.querySelector('.hl') + ',' + !!a.querySelector('.cm') + ',' + !!a.querySelector('.ann') }); return; }
+      getSelection().removeAllRanges();
+      const inner = a.querySelector('.ann');
+      inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      inner.click();
+    },
+    () => {
+      const pb = document.getElementById('pickbar');
+      if (pb.hidden) { out.push({ where: '批注', kind: '叠着三样的字点了没弹选择条', detail: '' }); return; }
+      const txt = pb.textContent.replace(/\s+/g, ' ').trim();
+      if (!/看批注/.test(txt) || !/看备注/.test(txt) || !/取消标记/.test(txt)) out.push({ where: '批注', kind: '选择条上按钮不全', detail: txt });
+      const un = [...pb.querySelectorAll('button')].find((b) => /取消标记/.test(b.textContent));
+      if (un) un.click();
+    },
+    () => {
+      const a = document.querySelector('#main .qa[data-qa="zz-txt"] .a');
+      if (a.querySelector('.hl')) out.push({ where: '批注', kind: '选择条上点「取消标记」没取消', detail: '' });
+      getSelection().removeAllRanges();
+      const inner = a.querySelector('.ann');
+      inner.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      inner.click();
+    },
+    () => {
+      const pb = document.getElementById('pickbar');
+      const b = !pb.hidden && [...pb.querySelectorAll('button')].find((x2) => /看批注/.test(x2.textContent));
+      if (!b) { out.push({ where: '批注', kind: '叠着两种的字点了没弹选择条', detail: '' }); return; }
+      b.click();
+    },
+    () => {
+      if (!document.querySelector('#rail .card.anno.on')) out.push({ where: '批注', kind: '选择条上点「看批注」没打开批注卡', detail: '' });
+    },
   ];
   if (window.__VL_OUTLINE) { steps.length = 0; steps.push(...outlineSteps); }
   else if (window.__VL_FREE) { steps.length = 0; steps.push(...freeSteps); }
+  else if (window.__VL_ANNO) { steps.length = 0; steps.push(...annoSteps); }
   let i = 0;
   function next() {
     if (i === steps.length) {
